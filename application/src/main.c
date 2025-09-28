@@ -90,14 +90,7 @@ int sleep_button_pressed = 0;
 
 int main(void)
 {
-    /* below are some functional examples to get you started, but this is 
-       just a starting point, not a complete program! */
-
     while (1) {
-        // run the state machine in this indefinite loop
-
-        // some useful functions
-        // gpio_pin_toggle_dt() - toggle the state of a pin (e.g. gpio_pin_toggle_dt(&led0))
     
         int64_t current_time = k_uptime_get();  // get the current time in milliseconds
 
@@ -197,11 +190,6 @@ int main(void)
                 gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_EDGE_TO_ACTIVE);
                 gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_EDGE_TO_ACTIVE);
 
-                // if (current_time - heartbeat_led_status.toggle_time > HEARTBEAT_TOGGLE_INTERVAL_MS) {
-                //     LOG_INF("Toggling heartbeat LED at 1 Hz");
-                //     gpio_pin_toggle_dt(&heartbeat_led);
-                //     heartbeat_led_status.toggle_time = current_time;
-                // }
                 heartbeat_blink(current_time);
 
                 last_action_led_toggle_freq = LED_BLINK_FREQ_HZ;
@@ -230,6 +218,11 @@ int main(void)
                 break;  
             case AWAKE_ENTRY:
 
+                gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_EDGE_TO_ACTIVE);
+                gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_EDGE_TO_ACTIVE);
+                gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_EDGE_TO_ACTIVE);
+                gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_EDGE_TO_ACTIVE);
+
                 if(last_action_led_toggle_freq < ACTION_BUTTON_MIN_THRESHOLD_HZ){
                     state = ERROR; // go to error state if frequency is too low
                 }else if(last_action_led_toggle_freq > ACTION_BUTTON_MAX_THRESHOLD_HZ){
@@ -238,23 +231,11 @@ int main(void)
                     state = AWAKE_RUN;  // transition to the next state
                 }
 
-                // if (current_time - heartbeat_led_status.toggle_time > HEARTBEAT_TOGGLE_INTERVAL_MS) {
-                //     LOG_INF("Toggling heartbeat LED at 1 Hz");
-                //     gpio_pin_toggle_dt(&heartbeat_led);
-                //     heartbeat_led_status.toggle_time = current_time;
-                // }
                 heartbeat_blink(current_time);
 
                 break;
 
             case AWAKE_RUN:
-                // do something
-
-                // if (current_time - heartbeat_led_status.toggle_time > HEARTBEAT_TOGGLE_INTERVAL_MS) {
-                //     LOG_INF("Toggling heartbeat LED at 1 Hz");
-                //     gpio_pin_toggle_dt(&heartbeat_led);
-                //     heartbeat_led_status.toggle_time = current_time;
-                // }
                 heartbeat_blink(current_time);
                 
                 gpio_pin_set_dt(&iv_pump_led, iv_pump_led_status.illuminated);
@@ -280,12 +261,6 @@ int main(void)
                 gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_DISABLE);
                 gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_DISABLE);
 
-                // if (current_time - heartbeat_led_status.toggle_time > HEARTBEAT_TOGGLE_INTERVAL_MS) {
-                //     LOG_INF("Toggling heartbeat LED at 1 Hz");
-                //     gpio_pin_toggle_dt(&heartbeat_led);
-                //     // gpio_pin_set_dt() - explicitly set the state of a pin (e.g. gpio_pin_set_dt(&led0, 1))
-                //     heartbeat_led_status.toggle_time = current_time;
-                // }
                 heartbeat_blink(current_time);
 
                 LOG_INF("In sleep state, action LEDs off.");
@@ -300,11 +275,6 @@ int main(void)
                 gpio_pin_set_dt(&iv_pump_led, 0);
                 gpio_pin_set_dt(&buzzer_led, 0);
 
-                // if (current_time - heartbeat_led_status.toggle_time > HEARTBEAT_TOGGLE_INTERVAL_MS) {
-                //     LOG_INF("Toggling heartbeat LED at 1 Hz");
-                //     gpio_pin_toggle_dt(&heartbeat_led);
-                //     heartbeat_led_status.toggle_time = current_time;
-                // }
                 heartbeat_blink(current_time);
 
                 gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_DISABLE);
@@ -325,14 +295,13 @@ int main(void)
                 break;
 
             default:
-                // handle unexpected state
+                LOG_ERR("In default state, should not be here!");
+                state = ERROR;
                 break;
         }
 
-        // test for the callback event state in your code
         if (sleep_button_event) {
             LOG_INF("sleep button pressed."); 
-            // do something based on the event
             if(!sleep_button_pressed){
                 sleep_button_pressed = 1;
                 state = SLEEP;
