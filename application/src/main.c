@@ -10,7 +10,7 @@
 LOG_MODULE_REGISTER(main, LOG_LEVEL_DBG);
 
 // define macros 
-#define HEARTBEAT_TOGGLE_INTERVAL_MS 500 //originally 500 
+#define HEARTBEAT_TOGGLE_INTERVAL_MS 500 
 #define LED_BLINK_FREQ_HZ 2 // frequency of blinking for an LED
 #define FREQ_UP_INC_HZ 1
 #define FREQ_DOWN_INC_HZ 1 
@@ -190,7 +190,8 @@ int main(void)
 
                 break;
             case DEFAULT_SETUP:
-
+                LOG_INF("In default setup state.");
+                // enable button interrupts
                 gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_EDGE_TO_ACTIVE);
                 gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_EDGE_TO_ACTIVE);
                 gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_EDGE_TO_ACTIVE);
@@ -275,6 +276,9 @@ int main(void)
 
                 gpio_pin_set_dt(&iv_pump_led, 0);
                 gpio_pin_set_dt(&buzzer_led, 0);
+
+                gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_DISABLE);
+                gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_DISABLE);
 
                 // if (current_time - heartbeat_led_status.toggle_time > HEARTBEAT_TOGGLE_INTERVAL_MS) {
                 //     LOG_INF("Toggling heartbeat LED at 1 Hz");

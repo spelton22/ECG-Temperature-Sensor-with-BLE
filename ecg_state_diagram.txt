@@ -1,0 +1,68 @@
+@startuml
+
+[*] -> INIT
+
+state INIT {
+  check: GPIO0 interface ready
+  check: initalize all LED output pins
+}
+
+state DEFAULT {
+  setup: action LED set to default 2 Hz blink rate (out of phase)
+  setup: heartbeat LED fixed blink rate @ 1 Hz
+  setup: error LED off
+  setup: enable all buttons
+}
+
+state SLEEP {
+  sleep_state: save blink freq of action LED
+  sleep_state: action LED off
+  sleep_state: heartbeat LED continues
+  sleep_state: error LED off
+  sleep_state: disable up and down freq button
+}
+
+state AWAKE { 
+  AWAKE_ENTRY: check max action blink threshold
+  AWAKE_ENTRY: check min action blink threshold
+
+  AWAKE_RUN: heartbeat LED continues at fixed rate 
+  AWAKE_RUN: blink action LED out of phase
+  AWAKE_RUN: decrement action led by 1 Hz 
+  AWAKE_RUN: increment action led by 1 Hz 
+
+  AWAKE_ENTRY --> AWAKE_RUN: pass checks
+
+  AWAKE_RUN --> AWAKE_ENTRY : freq_up_button
+  AWAKE_RUN --> AWAKE_ENTRY : freq_down_button
+
+}
+
+state ERROR {
+  error_state: action LED off
+  error_state: error LED on 
+  error_state: heartbeat LED blink @ 1 Hz
+  error_state: disable all but reset button
+}
+
+DEFAULT -[hidden]-> AWAKE
+INIT -[hidden]-> SLEEP
+DEFAULT -[hidden]-> SLEEP
+AWAKE -[hidden]-> SLEEP
+
+INIT -r--> DEFAULT : Successful Init
+DEFAULT -d--> AWAKE : Successful setup
+AWAKE -u-> DEFAULT : reset button
+ERROR -u-> DEFAULT: reset button
+AWAKE -d-> SLEEP: sleep button
+SLEEP -u-> AWAKE: sleep button
+SLEEP -u-> DEFAULT: reset button
+
+AWAKE_ENTRY --> ERROR: freq <1Hz
+AWAKE_ENTRY --> ERROR: freq >5Hz
+
+INIT -d-> [*] : batteries dead
+DEFAULT -d-> [*] : batteries dead
+AWAKE -d-> [*] : batteries dead
+SLEEP -d-> [*] : batteries dead
+@enduml
