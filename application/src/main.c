@@ -22,6 +22,16 @@ void increase_action_led_blink_frequency(void);
 void decrease_action_led_blink_frequency(void);
 void heartbeat_blink(int64_t current_time);
 
+//timer functions
+void heartbeat_timer_expiry_handler(struct k_timer *timer_heartbeat);
+// void heartbeat_timer_stop_handler(struct k_timer *timer_heartbeat);
+
+void action_timer_expiry_handler(struct k_timer *timer_action);
+// void action_timer_stop_handler(struct k_timer *timer_action);
+
+K_TIMER_DEFINE(timer_heartbeat, heartbeat_timer_expiry_handler, NULL); //not sure if null or heartbeat_timer_stop_handler
+K_TIMER_DEFINE(timer_action, action_timer_expiry_handler, NULL); //not sure if null
+
 // define globals and DT-based hardware structs
 //static const struct gpio_dt_spec heartbeat_led = GPIO_DT_SPEC_GET(DT_ALIAS(heartbeat), gpios);
 static const struct gpio_dt_spec sleep_button = GPIO_DT_SPEC_GET(DT_ALIAS(sleepbutton), gpios);
@@ -92,7 +102,7 @@ int main(void)
 {
     while (1) {
     
-        int64_t current_time = k_uptime_get();  // get the current time in milliseconds
+        // int64_t current_time = k_uptime_get();  // get the current time in milliseconds
 
         switch (state) {
             case INIT:
@@ -179,6 +189,8 @@ int main(void)
                 gpio_init_callback(&freq_down_button_cb, freq_down_button_callback, BIT(freq_down_button.pin)); // associate callback with GPIO pin
                 gpio_add_callback_dt(&freq_down_button, &freq_down_button_cb);
 
+                // k_timer_start(&timer_heartbeat, K_MSEC(HEARTBEAT_TOGGLE_INTERVAL_MS), K_MSEC(HEARTBEAT_TOGGLE_INTERVAL_MS));
+
                 state = DEFAULT_SETUP;  // transition to the next state
 
                 break;
@@ -190,7 +202,7 @@ int main(void)
                 gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_EDGE_TO_ACTIVE);
                 gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_EDGE_TO_ACTIVE);
 
-                heartbeat_blink(current_time);
+                // heartbeat_blink(current_time);
 
                 last_action_led_toggle_freq = LED_BLINK_FREQ_HZ;
 
@@ -200,60 +212,119 @@ int main(void)
                 gpio_pin_set_dt(&buzzer_led, 0);
                 buzzer_led_status.illuminated = 0;
 
-                if (current_time - iv_pump_led_status.toggle_time > (1000 / (2 * LED_BLINK_FREQ_HZ))) {
-                    LOG_INF("Toggling action LEDs at frequency: %d Hz", last_action_led_toggle_freq);
+                k_timer_start(&timer_heartbeat, K_MSEC(HEARTBEAT_TOGGLE_INTERVAL_MS), K_MSEC(HEARTBEAT_TOGGLE_INTERVAL_MS));
+                // k_timer_stop(&timer_action);
+                k_timer_start(&timer_action, K_MSEC(1000 / (2 * LED_BLINK_FREQ_HZ)), K_MSEC(1000 / (2 * LED_BLINK_FREQ_HZ)));
 
-                    gpio_pin_toggle_dt(&iv_pump_led);
-                    iv_pump_led_status.toggle_time = current_time;
-                    iv_pump_led_status.illuminated = !iv_pump_led_status.illuminated;
+                // if (current_time - iv_pump_led_status.toggle_time > (1000 / (2 * LED_BLINK_FREQ_HZ))) {
+                //     LOG_INF("Toggling action LEDs at frequency: %d Hz", last_action_led_toggle_freq);
 
-                    gpio_pin_toggle_dt(&buzzer_led);
-                    buzzer_led_status.toggle_time = current_time;
-                    buzzer_led_status.illuminated = !buzzer_led_status.illuminated;
-                }
+                //     gpio_pin_toggle_dt(&iv_pump_led);
+                //     iv_pump_led_status.toggle_time = current_time;
+                //     iv_pump_led_status.illuminated = !iv_pump_led_status.illuminated;
+
+                //     gpio_pin_toggle_dt(&buzzer_led);
+                //     buzzer_led_status.toggle_time = current_time;
+                //     buzzer_led_status.illuminated = !buzzer_led_status.illuminated;
+                // }
 
                 gpio_pin_set_dt(&error_led, 0); // ensure error LED is off
 
-                state = AWAKE_ENTRY;  // transition to the next state
+                // if (sleep_button_event) {
+                //     LOG_INF("sleep button pressed."); 
+                //     state = SLEEP;
+                //     sleep_button_event = 0;  // clear the event after taking action
+                //     sleep_button_pressed = 1;
+                // } else {    
+                //     state = AWAKE_ENTRY;  // transition to the next state
+                // }
+
+                state = AWAKE_ENTRY;
+
                 break;  
             case AWAKE_ENTRY:
-
                 gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_EDGE_TO_ACTIVE);
                 gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_EDGE_TO_ACTIVE);
                 gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_EDGE_TO_ACTIVE);
                 gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_EDGE_TO_ACTIVE);
 
-                if(last_action_led_toggle_freq < ACTION_BUTTON_MIN_THRESHOLD_HZ){
-                    state = ERROR; // go to error state if frequency is too low
-                }else if(last_action_led_toggle_freq > ACTION_BUTTON_MAX_THRESHOLD_HZ){
-                    state = ERROR; // go to error state if frequency is too high
-                }else {
-                    state = AWAKE_RUN;  // transition to the next state
+                // if(last_action_led_toggle_freq < ACTION_BUTTON_MIN_THRESHOLD_HZ){
+                //     state = ERROR; // go to error state if frequency is too low
+                // }else if(last_action_led_toggle_freq > ACTION_BUTTON_MAX_THRESHOLD_HZ){
+                //     state = ERROR; // go to error state if frequency is too high
+                // }else {
+                //     state = AWAKE_RUN;  // transition to the next state
+                // }
+
+                // heartbeat_blink(current_time);
+                // k_timer_start(&timer_heartbeat, K_MSEC(HEARTBEAT_TOGGLE_INTERVAL_MS), K_MSEC(HEARTBEAT_TOGGLE_INTERVAL_MS));
+                // k_timer_start(&timer_action, K_MSEC(1000 / (2 * LED_BLINK_FREQ_HZ)), K_MSEC(1000 / (2 * LED_BLINK_FREQ_HZ)));
+                // k_timer_stop(&timer_action);
+
+                if(reset_button_event) {
+                    LOG_INF("reset button pressed."); 
+                    state = DEFAULT_SETUP;
+                    reset_button_event = 0;  // clear the event after taking action
                 }
-
-                heartbeat_blink(current_time);
-
+                state = AWAKE_RUN;
+                
                 break;
 
             case AWAKE_RUN:
-                heartbeat_blink(current_time);
+                // heartbeat_blink(current_time);
                 
                 gpio_pin_set_dt(&iv_pump_led, iv_pump_led_status.illuminated);
                 gpio_pin_set_dt(&buzzer_led, buzzer_led_status.illuminated);
 
-                if (current_time - iv_pump_led_status.toggle_time > (1000 / (2 * last_action_led_toggle_freq))) {
-                    LOG_INF("Toggling action LEDs at frequency: %d Hz", last_action_led_toggle_freq);
-                    gpio_pin_toggle_dt(&iv_pump_led);
-                    iv_pump_led_status.toggle_time = current_time;
-                    iv_pump_led_status.illuminated = !iv_pump_led_status.illuminated;
+                // if (current_time - iv_pump_led_status.toggle_time > (1000 / (2 * last_action_led_toggle_freq))) {
+                //     LOG_INF("Toggling action LEDs at frequency: %d Hz", last_action_led_toggle_freq);
+                //     gpio_pin_toggle_dt(&iv_pump_led);
+                //     iv_pump_led_status.toggle_time = current_time;
+                //     iv_pump_led_status.illuminated = !iv_pump_led_status.illuminated;
 
-                    gpio_pin_toggle_dt(&buzzer_led);
-                    buzzer_led_status.toggle_time = current_time;
-                    buzzer_led_status.illuminated = !buzzer_led_status.illuminated;
+                //     gpio_pin_toggle_dt(&buzzer_led);
+                //     buzzer_led_status.toggle_time = current_time;
+                //     buzzer_led_status.illuminated = !buzzer_led_status.illuminated;
+                // }
+
+                // k_timer_start(&timer_heartbeat, K_MSEC(HEARTBEAT_TOGGLE_INTERVAL_MS), K_MSEC(HEARTBEAT_TOGGLE_INTERVAL_MS));
+                // k_timer_stop(&timer_action);
+                // k_timer_start(&timer_action, K_MSEC(1000 / (2 * last_action_led_toggle_freq)), K_MSEC(1000 / (2 * last_action_led_toggle_freq)));
+
+                if(sleep_button_event || reset_button_event){
+                    state = AWAKE_EXIT;
                 }
+
+                if(freq_up_button_event) {
+                    LOG_INF("frequency increase/up button pressed."); 
+                    increase_action_led_blink_frequency();
+                    if(last_action_led_toggle_freq > ACTION_BUTTON_MAX_THRESHOLD_HZ){
+                        state = ERROR; // go to error state if frequency is too high
+                        break;
+                    }
+                    
+                    k_timer_start(&timer_action, K_MSEC(1000 / (2 * last_action_led_toggle_freq)), K_MSEC(1000 / (2 * last_action_led_toggle_freq)));
+                    freq_up_button_event = 0;  // clear the event after taking action
+                    state = AWAKE_ENTRY;
+                }  
+
+                if(freq_down_button_event) {
+                    LOG_INF("frequency decrease/down button pressed."); 
+                    decrease_action_led_blink_frequency();
+                    if(last_action_led_toggle_freq < ACTION_BUTTON_MIN_THRESHOLD_HZ){
+                        state = ERROR; // go to error state if frequency is too low
+                        break;
+                    }
+                    k_timer_start(&timer_action, K_MSEC(1000 / (2 * last_action_led_toggle_freq)), K_MSEC(1000 / (2 * last_action_led_toggle_freq)));
+                    freq_down_button_event = 0;  // clear the event after taking action
+                    state = AWAKE_ENTRY;
+                }
+
                 break;  // break out of the switch statement without evaluating other cases
             
-            case SLEEP:
+            case AWAKE_EXIT:
+
+                // k_timer_stop(&timer_action);
 
                 gpio_pin_set_dt(&iv_pump_led, 0);
                 gpio_pin_set_dt(&buzzer_led, 0);
@@ -261,37 +332,81 @@ int main(void)
                 gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_DISABLE);
                 gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_DISABLE);
 
-                heartbeat_blink(current_time);
+                if (sleep_button_event) {
+                    LOG_INF("sleep button pressed."); 
+                    state = SLEEP;
+                    sleep_button_event = 0;  // clear the event after taking action
+                    //sleep_button_pressed = 1;
+                }
+
+                if(reset_button_event) {
+                    LOG_INF("reset button pressed."); 
+                    state = DEFAULT_SETUP;
+                    reset_button_event = 0;  // clear the event after taking action
+                }
+
+                break;
+                
+            case SLEEP:
+
+                gpio_pin_set_dt(&iv_pump_led, 0);
+                gpio_pin_set_dt(&buzzer_led, 0);
+
+                // gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_DISABLE);
+                // gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_DISABLE);
+
+                // heartbeat_blink(current_time);
+                // k_timer_start(&timer_heartbeat, K_MSEC(HEARTBEAT_TOGGLE_INTERVAL_MS), K_MSEC(HEARTBEAT_TOGGLE_INTERVAL_MS));
 
                 LOG_INF("In sleep state, action LEDs off.");
+                k_timer_stop(&timer_action);
+                // k_timer_stop(&timer_action);
+
+                if (sleep_button_event) {
+                    // sleep_button_pressed = 0;
+                    state = AWAKE_ENTRY;
+                    k_timer_start(&timer_action, K_MSEC(1000 / (2 * last_action_led_toggle_freq)), K_MSEC(1000 / (2 * last_action_led_toggle_freq)));
+                    LOG_INF("sleep button pressed."); 
+                    sleep_button_event = 0;  // clear the event after taking action
+                } 
+
+                if(reset_button_event) {
+                    LOG_INF("reset button pressed."); 
+                    state = DEFAULT_SETUP;
+                    reset_button_event = 0;  // clear the event after taking action
+                } 
 
                 break;
 
             case ERROR:
                 
                 LOG_ERR("In error state!");
+                k_timer_stop(&timer_action);
 
                 gpio_pin_set_dt(&error_led, 1);
                 gpio_pin_set_dt(&iv_pump_led, 0);
                 gpio_pin_set_dt(&buzzer_led, 0);
 
-                heartbeat_blink(current_time);
+                // heartbeat_blink(current_time);
+                // k_timer_start(&timer_heartbeat, K_MSEC(HEARTBEAT_TOGGLE_INTERVAL_MS), K_MSEC(HEARTBEAT_TOGGLE_INTERVAL_MS));
+                // k_timer_stop(&timer_action);
 
-                gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_DISABLE);
-                gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_DISABLE);
+                // gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_DISABLE);
+                // gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_DISABLE);
                 gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_DISABLE);
                 gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_EDGE_TO_ACTIVE);
 
                 if(reset_button_event) {
                     LOG_INF("reset button pressed."); 
-                    gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_EDGE_TO_ACTIVE);
-                    gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_EDGE_TO_ACTIVE);
-                    gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_EDGE_TO_ACTIVE);
-                    gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_EDGE_TO_ACTIVE);
+                    // gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_EDGE_TO_ACTIVE);
+                    // gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_EDGE_TO_ACTIVE);
+                    // gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_EDGE_TO_ACTIVE);
+                    // gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_EDGE_TO_ACTIVE);
 
                     state = DEFAULT_SETUP;
                     reset_button_event = 0;  // clear the event after taking action
                 }
+
                 break;
 
             default:
@@ -300,37 +415,37 @@ int main(void)
                 break;
         }
 
-        if (sleep_button_event) {
-            LOG_INF("sleep button pressed."); 
-            if(!sleep_button_pressed){
-                sleep_button_pressed = 1;
-                state = SLEEP;
-            }else if(sleep_button_pressed){
-                sleep_button_pressed = 0;
-                state = AWAKE_ENTRY;
-            }
-            sleep_button_event = 0;  // clear the event after taking action
-        } 
+        // if (sleep_button_event) {
+        //     LOG_INF("sleep button pressed."); 
+        //     if(!sleep_button_pressed){
+        //         sleep_button_pressed = 1;
+        //         state = SLEEP;
+        //     }else if(sleep_button_pressed){
+        //         sleep_button_pressed = 0;
+        //         state = AWAKE_ENTRY;
+        //     }
+        //     sleep_button_event = 0;  // clear the event after taking action
+        // } 
 
-        if(reset_button_event) {
-            LOG_INF("reset button pressed."); 
-            state = DEFAULT_SETUP;
-            reset_button_event = 0;  // clear the event after taking action
-        } 
+        // if(reset_button_event) {
+        //     LOG_INF("reset button pressed."); 
+        //     state = DEFAULT_SETUP;
+        //     reset_button_event = 0;  // clear the event after taking action
+        // } 
 
-        if(freq_up_button_event) {
-            LOG_INF("frequency increase/up button pressed."); 
-            increase_action_led_blink_frequency();
-            freq_up_button_event = 0;  // clear the event after taking action
-            state = AWAKE_ENTRY;
-        }  
+        // if(freq_up_button_event) {
+        //     LOG_INF("frequency increase/up button pressed."); 
+        //     increase_action_led_blink_frequency();
+        //     freq_up_button_event = 0;  // clear the event after taking action
+        //     state = AWAKE_ENTRY;
+        // }  
 
-        if(freq_down_button_event) {
-            LOG_INF("frequency decrease/down button pressed."); 
-            decrease_action_led_blink_frequency();
-            freq_down_button_event = 0;  // clear the event after taking action
-            state = AWAKE_ENTRY;
-        }
+        // if(freq_down_button_event) {
+        //     LOG_INF("frequency decrease/down button pressed."); 
+        //     decrease_action_led_blink_frequency();
+        //     freq_down_button_event = 0;  // clear the event after taking action
+        //     state = AWAKE_ENTRY;
+        // }
     
         k_msleep(10);  // include a very short sleep statement to allow any LOG messages to be printed
     }
@@ -373,10 +488,48 @@ void decrease_action_led_blink_frequency(void) {
     LOG_INF("Decreased action LED blink frequency");
 }
 
-void heartbeat_blink(int64_t current_time){
-    if (current_time - heartbeat_led_status.toggle_time > HEARTBEAT_TOGGLE_INTERVAL_MS) {
-        LOG_INF("Toggling heartbeat LED at 1 Hz");
-        gpio_pin_toggle_dt(&heartbeat_led);
-        heartbeat_led_status.toggle_time = current_time;
-    }
+// void heartbeat_blink(int64_t current_time){
+//     if (current_time - heartbeat_led_status.toggle_time > HEARTBEAT_TOGGLE_INTERVAL_MS) {
+//         LOG_INF("Toggling heartbeat LED at 1 Hz");
+//         gpio_pin_toggle_dt(&heartbeat_led);
+//         heartbeat_led_status.toggle_time = current_time;
+//     }
+// }
+
+void heartbeat_timer_expiry_handler(struct k_timer *timer_heartbeat) {
+    // This function is called when the heartbeat timer expires
+    // You can add code here to handle the timer expiry event
+    LOG_INF("Heartbeat timer expired");
+    gpio_pin_toggle_dt(&heartbeat_led);
+    heartbeat_led_status.toggle_time = k_uptime_get();
 }
+
+// void heartbeat_timer_stop_handler(struct k_timer *timer_heartbeat) {
+//     // This function is called when the heartbeat timer is stopped
+//     // You can add code here to handle the timer stop event
+//     LOG_INF("Heartbeat timer stopped, stopping LED");
+//     gpio_pin_set_dt(&heartbeat_led, 0); // Turn off the heartbeat LED when the timer is stopped
+// }
+
+void action_timer_expiry_handler(struct k_timer *timer_action) {
+    // This function is called when the action timer expires
+    // You can add code here to handle the timer expiry event
+    LOG_INF("Action timer expired");
+    gpio_pin_toggle_dt(&iv_pump_led);
+    iv_pump_led_status.toggle_time = k_uptime_get();
+    iv_pump_led_status.illuminated = !iv_pump_led_status.illuminated;
+
+    gpio_pin_toggle_dt(&buzzer_led);
+    buzzer_led_status.toggle_time = k_uptime_get();
+    buzzer_led_status.illuminated = !buzzer_led_status.illuminated;
+}
+
+// void action_timer_stop_handler(struct k_timer *timer_action) {
+//     // This function is called when the action timer is stopped
+//     // You can add code here to handle the timer stop event
+//     LOG_INF("Action timer stopped, stopping action LEDs");
+//     gpio_pin_set_dt(&iv_pump_led, 0); // Turn off the action LEDs when the timer is stopped
+//     // iv_pump_led_status.illuminated = 0;
+//     gpio_pin_set_dt(&buzzer_led, 0);
+//     // buzzer_led_status.illuminated = 0;
+// }
