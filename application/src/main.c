@@ -24,10 +24,8 @@ void heartbeat_blink(int64_t current_time);
 
 //timer functions
 void heartbeat_timer_expiry_handler(struct k_timer *timer_heartbeat);
-// void heartbeat_timer_stop_handler(struct k_timer *timer_heartbeat);
 
 void action_timer_expiry_handler(struct k_timer *timer_action);
-// void action_timer_stop_handler(struct k_timer *timer_action);
 
 K_TIMER_DEFINE(timer_heartbeat, heartbeat_timer_expiry_handler, NULL); //not sure if null or heartbeat_timer_stop_handler
 K_TIMER_DEFINE(timer_action, action_timer_expiry_handler, NULL); //not sure if null
@@ -504,12 +502,6 @@ void heartbeat_timer_expiry_handler(struct k_timer *timer_heartbeat) {
     heartbeat_led_status.toggle_time = k_uptime_get();
 }
 
-// void heartbeat_timer_stop_handler(struct k_timer *timer_heartbeat) {
-//     // This function is called when the heartbeat timer is stopped
-//     // You can add code here to handle the timer stop event
-//     LOG_INF("Heartbeat timer stopped, stopping LED");
-//     gpio_pin_set_dt(&heartbeat_led, 0); // Turn off the heartbeat LED when the timer is stopped
-// }
 
 void action_timer_expiry_handler(struct k_timer *timer_action) {
     // This function is called when the action timer expires
@@ -523,13 +515,3 @@ void action_timer_expiry_handler(struct k_timer *timer_action) {
     buzzer_led_status.toggle_time = k_uptime_get();
     buzzer_led_status.illuminated = !buzzer_led_status.illuminated;
 }
-
-// void action_timer_stop_handler(struct k_timer *timer_action) {
-//     // This function is called when the action timer is stopped
-//     // You can add code here to handle the timer stop event
-//     LOG_INF("Action timer stopped, stopping action LEDs");
-//     gpio_pin_set_dt(&iv_pump_led, 0); // Turn off the action LEDs when the timer is stopped
-//     // iv_pump_led_status.illuminated = 0;
-//     gpio_pin_set_dt(&buzzer_led, 0);
-//     // buzzer_led_status.illuminated = 0;
-// }
