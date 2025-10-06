@@ -23,11 +23,11 @@ void decrease_action_led_blink_frequency(void);
 void heartbeat_blink(int64_t current_time);
 
 //timer functions
-void heartbeat_timer_expiry_handler(struct k_timer *timer_heartbeat);
+// void heartbeat_timer_expiry_handler(struct k_timer *timer_heartbeat);
 
 void action_timer_expiry_handler(struct k_timer *timer_action);
 
-K_TIMER_DEFINE(timer_heartbeat, heartbeat_timer_expiry_handler, NULL); //not sure if null or heartbeat_timer_stop_handler
+// K_TIMER_DEFINE(timer_heartbeat, heartbeat_timer_expiry_handler, NULL); //not sure if null or heartbeat_timer_stop_handler
 K_TIMER_DEFINE(timer_action, action_timer_expiry_handler, NULL); //not sure if null
 
 // define globals and DT-based hardware structs
@@ -103,6 +103,27 @@ int sleep_button_pressed = 0;
 int timer_remaining = 0;
 int heartbeat_led_event = 0;
 int action_led_event = 0;
+
+void heartbeat_thread(void *, void *, void *);
+
+K_THREAD_DEFINE(heartbeat_thread_id, 1024, heartbeat_thread, NULL, NULL, NULL, 5, 0, 0);
+
+void heartbeat_thread(void *a, void *b, void *c) {
+    while (1) {
+        k_msleep(250);  // scheduler can run other tasks now
+        gpio_pin_toggle_dt(&heartbeat_led);
+        int64_t current_tick = k_uptime_ticks();
+        heartbeat_led_status.time1 = heartbeat_led_status.time2;
+        heartbeat_led_status.time2 = k_ticks_to_ns_near64(current_tick);
+        heartbeat_led_status.illuminated = !heartbeat_led_status.illuminated;
+        k_msleep(750); // scheduler can run other tasks now
+        gpio_pin_toggle_dt(&heartbeat_led);
+        current_tick = k_uptime_ticks();
+        heartbeat_led_status.time1 = heartbeat_led_status.time2;
+        heartbeat_led_status.time2 = k_ticks_to_ns_near64(current_tick);
+        heartbeat_led_status.illuminated = !heartbeat_led_status.illuminated;
+    } 
+}
 
 int main(void)
 {
@@ -228,7 +249,7 @@ int main(void)
 
                 gpio_pin_set_dt(&error_led, 0); // ensure error LED is off
 
-                k_timer_start(&timer_heartbeat, K_MSEC(HEARTBEAT_TOGGLE_INTERVAL_MS), K_MSEC(HEARTBEAT_TOGGLE_INTERVAL_MS));
+                // k_timer_start(&timer_heartbeat, K_MSEC(HEARTBEAT_TOGGLE_INTERVAL_MS), K_MSEC(HEARTBEAT_TOGGLE_INTERVAL_MS));
                 k_timer_start(&timer_action, K_MSEC(1000 / (2 * LED_BLINK_FREQ_HZ)), K_MSEC(1000 / (2 * LED_BLINK_FREQ_HZ)));
 
                 state = AWAKE_ENTRY;
@@ -439,17 +460,17 @@ void decrease_action_led_blink_frequency(void) {
     LOG_INF("Decreased action LED blink frequency");
 }
 
-void heartbeat_timer_expiry_handler(struct k_timer *timer_heartbeat) {
-    // This function is called when the heartbeat timer expires
-    // You can add code here to handle the timer expiry event
-    LOG_INF("Heartbeat timer expired");
-    gpio_pin_toggle_dt(&heartbeat_led);
-    int64_t current_tick = k_uptime_ticks();
-    heartbeat_led_status.time1 = heartbeat_led_status.time2;
-    heartbeat_led_status.time2 = k_ticks_to_ns_near64(current_tick);
-    heartbeat_led_status.illuminated = !heartbeat_led_status.illuminated;
-    heartbeat_led_event = 1;
-}
+// void heartbeat_timer_expiry_handler(struct k_timer *timer_heartbeat) {
+//     // This function is called when the heartbeat timer expires
+//     // You can add code here to handle the timer expiry event
+//     LOG_INF("Heartbeat timer expired");
+//     gpio_pin_toggle_dt(&heartbeat_led);
+//     int64_t current_tick = k_uptime_ticks();
+//     heartbeat_led_status.time1 = heartbeat_led_status.time2;
+//     heartbeat_led_status.time2 = k_ticks_to_ns_near64(current_tick);
+//     heartbeat_led_status.illuminated = !heartbeat_led_status.illuminated;
+//     heartbeat_led_event = 1;
+// }
 
 
 void action_timer_expiry_handler(struct k_timer *timer_action) {
