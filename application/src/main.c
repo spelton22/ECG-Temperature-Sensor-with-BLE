@@ -60,7 +60,7 @@ static struct gpio_callback freq_up_button_cb;  // example; need one per callbac
 static struct gpio_callback freq_down_button_cb;  // example; need one per callback (button
 
 // define states for state machine (THESE ARE ONLY PLACEHOLDERS)
-enum states { INIT, DEFAULT_SETUP, AWAKE_ENTRY, AWAKE_RUN, AWAKE_EXIT, SLEEP, ERROR};
+enum states { INIT, DEFAULT_SETUP, AWAKE_ENTRY, AWAKE_RUN, AWAKE_EXIT, SLEEP_ENTRY, SLEEP, ERROR_ENTRY, ERROR};
 int state = INIT; // initial state
 
 struct led {
@@ -301,7 +301,7 @@ int main(void)
                     freq_up_button_event = 0;  // clear the event after taking action
                     increase_action_led_blink_frequency();
                     if(last_action_led_toggle_freq > ACTION_BUTTON_MAX_THRESHOLD_HZ){
-                        state = ERROR; // go to error state if frequency is too high
+                        state = ERROR_ENTRY; // go to error state if frequency is too high
                     } else {                    
                         k_timer_start(&timer_action, K_MSEC(1000 / (2 * last_action_led_toggle_freq)), K_MSEC(1000 / (2 * last_action_led_toggle_freq)));
                         state = AWAKE_ENTRY;
@@ -313,7 +313,7 @@ int main(void)
                     freq_down_button_event = 0;  // clear the event after taking action
                     decrease_action_led_blink_frequency();
                     if(last_action_led_toggle_freq < ACTION_BUTTON_MIN_THRESHOLD_HZ){
-                        state = ERROR; // go to error state if frequency is too low
+                        state = ERROR_ENTRY; // go to error state if frequency is too low
                     }else {
                         k_timer_start(&timer_action, K_MSEC(1000 / (2 * last_action_led_toggle_freq)), K_MSEC(1000 / (2 * last_action_led_toggle_freq)));
                         state = AWAKE_ENTRY;
@@ -344,13 +344,23 @@ int main(void)
                 }
 
                 break;
-                
-            case SLEEP:
-                LOG_INF("In sleep state.");
+
+            case SLEEP_ENTRY:
+
                 gpio_pin_set_dt(&iv_pump_led, 0);
                 gpio_pin_set_dt(&buzzer_led, 0);
 
                 gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_DISABLE);
+
+                state = SLEEP;
+
+                
+            case SLEEP:
+                LOG_INF("In sleep state.");
+                // gpio_pin_set_dt(&iv_pump_led, 0);
+                // gpio_pin_set_dt(&buzzer_led, 0);
+
+                // gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_DISABLE);
 
                 timer_remaining = k_timer_remaining_get(&timer_action);
                 LOG_INF("Timer remaining ticks: %d", timer_remaining);
@@ -373,14 +383,7 @@ int main(void)
 
                 break;
 
-            case ERROR:
-                
-                LOG_ERR("In error state!");
-
-                timer_remaining = k_timer_remaining_get(&timer_action);
-                // LOG_INF("Timer remaining ticks: %d", timer_remaining);
-                k_timer_stop(&timer_action);
-
+            case ERROR_ENTRY:
                 gpio_pin_set_dt(&error_led, 1);
                 gpio_pin_set_dt(&iv_pump_led, 0);
                 gpio_pin_set_dt(&buzzer_led, 0);
@@ -389,6 +392,25 @@ int main(void)
                 gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_DISABLE);
                 gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_DISABLE);
                 gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_EDGE_TO_ACTIVE);
+
+                state = ERROR;
+
+            case ERROR:
+                
+                LOG_ERR("In error state!");
+
+                timer_remaining = k_timer_remaining_get(&timer_action);
+                // LOG_INF("Timer remaining ticks: %d", timer_remaining);
+                k_timer_stop(&timer_action);
+
+                // gpio_pin_set_dt(&error_led, 1);
+                // gpio_pin_set_dt(&iv_pump_led, 0);
+                // gpio_pin_set_dt(&buzzer_led, 0);
+
+                // gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_DISABLE);
+                // gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_DISABLE);
+                // gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_DISABLE);
+                // gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_EDGE_TO_ACTIVE);
 
                 if(reset_button_event) {
                     LOG_INF("reset button pressed in error."); 
@@ -400,7 +422,7 @@ int main(void)
 
             default:
                 LOG_ERR("In default state, should not be here!");
-                state = ERROR;
+                state = ERROR_ENTRY;
                 break;
         }
 
