@@ -23,6 +23,7 @@ LOG_MODULE_REGISTER(main, LOG_LEVEL_DBG);
 void increase_action_led_blink_frequency(void);
 void decrease_action_led_blink_frequency(void);
 void heartbeat_blink(int64_t current_time);
+void configure_buttons(void);
 
 uint8_t button_events_bit_array = 0x0;
 
@@ -131,7 +132,7 @@ void heartbeat_thread(void *a, void *b, void *c) {
 
 static const struct smf_state machine_states[];
 
-enum machine_state { INIT, DEFAULT_SETUP, AWAKE_RUN, SLEEP, ERROR };
+enum machine_state { INIT, DEFAULT_SETUP, AWAKE, SLEEP, ERROR };
 
 struct s_object {
     /* This must be first */
@@ -204,22 +205,23 @@ static void init_run(void *o)
 
     // associate callback with GPIO pin
     // trigger on transition from INACTIVE -> ACTIVE; ACTIVE could be HIGH or LOW
-    s_obj.error = gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_EDGE_TO_ACTIVE); 
-    if (s_obj.error < 0) {
-        LOG_ERR("Cannot attach callback to sw0.");
-    }
-    s_obj.error = gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_EDGE_TO_ACTIVE); 
-    if (s_obj.error < 0) {
-        LOG_ERR("Cannot attach callback to sw3.");
-    }
-    s_obj.error = gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_EDGE_TO_ACTIVE); 
-    if (s_obj.error < 0) {
-        LOG_ERR("Cannot attach callback to sw1.");
-    }
-    s_obj.error = gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_EDGE_TO_ACTIVE); 
-    if (s_obj.error < 0) {
-        LOG_ERR("Cannot attach callback to sw2.");
-    }
+    // s_obj.error = gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_EDGE_TO_ACTIVE); 
+    // if (s_obj.error < 0) {
+    //     LOG_ERR("Cannot attach callback to sw0.");
+    // }
+    // s_obj.error = gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_EDGE_TO_ACTIVE); 
+    // if (s_obj.error < 0) {
+    //     LOG_ERR("Cannot attach callback to sw3.");
+    // }
+    // s_obj.error = gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_EDGE_TO_ACTIVE); 
+    // if (s_obj.error < 0) {
+    //     LOG_ERR("Cannot attach callback to sw1.");
+    // }
+    // s_obj.error = gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_EDGE_TO_ACTIVE); 
+    // if (s_obj.error < 0) {
+    //     LOG_ERR("Cannot attach callback to sw2.");
+    // }
+    configure_buttons();
     // populate CB struct with information about the CB function and pin
     gpio_init_callback(&sleep_button_cb, sleep_button_callback, BIT(sleep_button.pin)); // associate callback with GPIO pin
     gpio_add_callback_dt(&sleep_button, &sleep_button_cb);
@@ -271,12 +273,34 @@ static void default_run(void *o)
 {
     LOG_INF("In default setup state.");
 
-    smf_set_state(SMF_CTX(&s_obj), &machine_states[AWAKE_RUN]);
+    smf_set_state(SMF_CTX(&s_obj), &machine_states[AWAKE]);
 }
 
 static void awake_entry(void *o)
 {
     LOG_INF("In awake entry state.");
+
+    // s_obj.error = gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_EDGE_TO_ACTIVE); 
+    // if (s_obj.error < 0) {
+    //     LOG_ERR("Cannot attach callback to sw1.");
+    // }
+
+    // s_obj.error = gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_EDGE_TO_ACTIVE); 
+    // if (s_obj.error < 0) {
+    //     LOG_ERR("Cannot attach callback to sw2.");
+    // }
+
+    // s_obj.error = gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_EDGE_TO_ACTIVE); 
+    // if (s_obj.error < 0) {
+    //     LOG_ERR("Cannot attach callback to sw0.");
+    // }
+
+    // s_obj.error = gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_EDGE_TO_ACTIVE); 
+    // if (s_obj.error < 0) {
+    //     LOG_ERR("Cannot attach callback to sw3.");
+    // }
+
+    configure_buttons();
 
     gpio_pin_set_dt(&iv_pump_led, iv_pump_led_status.illuminated);
     gpio_pin_set_dt(&buzzer_led, buzzer_led_status.illuminated);
@@ -338,13 +362,13 @@ static void sleep_run(void *o)
     LOG_INF("In sleep run state.");
     s_obj.timer_remaining = k_timer_remaining_get(&timer_action);
     LOG_INF("Timer remaining ticks: %d", s_obj.timer_remaining);
-    k_timer_stop(&timer_action);
+    // k_timer_stop(&timer_action);
 
     uint32_t event = k_event_wait(&button_events, SLEEP_BUTTON_EVENT | RESET_BUTTON_EVENT, true, K_FOREVER);
 
     if (event & SLEEP_BUTTON_EVENT) {
         LOG_INF("sleep button pressed again, waking up.");
-        smf_set_state(SMF_CTX(&s_obj), &machine_states[AWAKE_RUN]);
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[AWAKE]);
     } 
 
     if(event & RESET_BUTTON_EVENT) {
@@ -396,29 +420,30 @@ static void error_exit(void *o)
 {
     LOG_INF("In error exit state.");
     gpio_pin_set_dt(&error_led, 0);
-    s_obj.error = gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_EDGE_TO_ACTIVE); 
-    if (s_obj.error < 0) {
-        LOG_ERR("Cannot attach callback to sw0.");  
-    }
-    s_obj.error = gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_EDGE_TO_ACTIVE);
-    if (s_obj.error < 0) {
-        LOG_ERR("Cannot attach callback to sw0.");  
-    }
-    s_obj.error = gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_EDGE_TO_ACTIVE);
-    if (s_obj.error < 0) {
-        LOG_ERR("Cannot attach callback to sw0.");  
-    }
-    s_obj.error = gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_EDGE_TO_ACTIVE);
-    if (s_obj.error < 0) {
-        LOG_ERR("Cannot attach callback to sw0.");  
-    }
+    // s_obj.error = gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_EDGE_TO_ACTIVE); 
+    // if (s_obj.error < 0) {
+    //     LOG_ERR("Cannot attach callback to sw0.");  
+    // }
+    // s_obj.error = gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_EDGE_TO_ACTIVE);
+    // if (s_obj.error < 0) {
+    //     LOG_ERR("Cannot attach callback to sw0.");  
+    // }
+    // s_obj.error = gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_EDGE_TO_ACTIVE);
+    // if (s_obj.error < 0) {
+    //     LOG_ERR("Cannot attach callback to sw0.");  
+    // }
+    // s_obj.error = gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_EDGE_TO_ACTIVE);
+    // if (s_obj.error < 0) {
+    //     LOG_ERR("Cannot attach callback to sw0.");  
+    // }
+    configure_buttons();
 }
 
 // define states for state machine
 static const struct smf_state machine_states[] = {
     [INIT] = SMF_CREATE_STATE(NULL, init_run, NULL, NULL, NULL),
     [DEFAULT_SETUP] = SMF_CREATE_STATE(default_entry, default_run, NULL /*default_exit*/, NULL, NULL),
-    [AWAKE_RUN] = SMF_CREATE_STATE(awake_entry, awake_run, awake_exit, NULL, NULL),
+    [AWAKE] = SMF_CREATE_STATE(awake_entry, awake_run, awake_exit, NULL, NULL),
     [SLEEP] = SMF_CREATE_STATE(NULL, sleep_run, sleep_exit, NULL, NULL),
     [ERROR] = SMF_CREATE_STATE(error_entry, error_run, error_exit, NULL, NULL),
 };
@@ -444,6 +469,8 @@ int main (void){
 void sleep_button_callback(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
 {
     k_event_post(&button_events, SLEEP_BUTTON_EVENT);
+    // sleep_button_event = 1;  // conditional statement in main() can now do something based on the event detection
+                             // we can also use actual system kernel event flags, but this is simpler (for now)
 }
 
 void reset_button_callback(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
@@ -494,5 +521,27 @@ void action_timer_expiry_handler(struct k_timer *timer_action) {
         s_obj.action_led_event = 0;
         LOG_INF("Action LEDs toggled time = %lld ns", 2*(iv_pump_led_status.time2 - iv_pump_led_status.time1));
         LOG_INF("Action LEDs frequency = %d Hz", s_obj.last_action_led_toggle_freq);
+    }
+}
+
+void configure_buttons(void) {
+    s_obj.error = gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_EDGE_TO_ACTIVE); 
+    if (s_obj.error < 0) {
+        LOG_ERR("Cannot attach callback to sw1.");
+    }
+
+    s_obj.error = gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_EDGE_TO_ACTIVE); 
+    if (s_obj.error < 0) {
+        LOG_ERR("Cannot attach callback to sw2.");
+    }
+
+    s_obj.error = gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_EDGE_TO_ACTIVE); 
+    if (s_obj.error < 0) {
+        LOG_ERR("Cannot attach callback to sw0.");
+    }
+
+    s_obj.error = gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_EDGE_TO_ACTIVE); 
+    if (s_obj.error < 0) {
+        LOG_ERR("Cannot attach callback to sw3.");
     }
 }
