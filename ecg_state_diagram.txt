@@ -3,66 +3,76 @@
 [*] -> INIT
 
 state INIT {
-  check: GPIO0 interface ready
-  check: initalize all LED output pins
+  init_run: check GPIO0 interface ready
+  init_run: initalize all LED output pins
+  init_run: configure all buttons
+  init_run: attach callbacks to buttons
+  init_run: set IV LED to ON
+  init_run: set buzzer LED to OFF
+  init_run: set error LED to OFF
 }
 
-state DEFAULT {
-  setup: action LED set to default 2 Hz blink rate (out of phase)
-  setup: heartbeat LED fixed blink rate @ 1 Hz
-  setup: error LED off
-  setup: enable all buttons
+state DEFAULT_SETUP {
+  default_entry: action LED set to default 2 Hz blink rate (out of phase)
+  default_entry: IV LED ON
+  default_entry: Buzzer LED OFF
+  default_entry: start action LED toggle timer
+  default_run: go to awake state
+  default_entry --> default_run
 }
 
 state SLEEP {
-  sleep_state: save blink freq of action LED
-  sleep_state: action LED off
-  sleep_state: heartbeat LED continues
-  sleep_state: error LED off
-  sleep_state: disable up and down freq button
+  sleep_run: set timer remaining for action LED
+  sleep_run: wait for sleep or reset button event / button press
+  sleep_exit: activate freq_up_button and freq_down_button 
+
+  sleep_run --> sleep_exit: button press event occured
 }
 
 state AWAKE { 
-  AWAKE_ENTRY: check max action blink threshold
-  AWAKE_ENTRY: check min action blink threshold
+  awake_entry: IV LED set at last state
+  awake_entry: buzzer LED set to last state
+  awake_entry: start timer for toggle action LED 
+  awake_entry: configure all buttons
 
-  AWAKE_RUN: heartbeat LED continues at fixed rate 
-  AWAKE_RUN: blink action LED out of phase
-  AWAKE_RUN: decrement action led by 1 Hz 
-  AWAKE_RUN: increment action led by 1 Hz 
+  awake_run: wait for any button press event 
+  awake_run: if freq_up_button pressed, increase freq, check threshold, then restart timer with new freq
+  awake_run: if freq_down_button pressed, decrease freq, check threshold, then restart timer with new freq
 
-  AWAKE_ENTRY --> AWAKE_RUN: pass checks
+  awake_exit: stop action LED timer
+  awake_exit: turn off IV & buzzer LED 
+  awake_exit: disable freq_up_button & freq_down_button
 
-  AWAKE_RUN --> AWAKE_ENTRY : freq_up_button
-  AWAKE_RUN --> AWAKE_ENTRY : freq_down_button
+  awake_entry --> awake_run
+  awake_run --> awake_exit: button press event occured
 
+}
+
+state HEARTBEAT_LED_THREAD {
+  thread: toggle heartbeat LED @ 25% duty cycle
 }
 
 state ERROR {
-  error_state: action LED off
-  error_state: error LED on 
-  error_state: heartbeat LED blink @ 1 Hz
-  error_state: disable all but reset button
+  error_entry: disable sleep, freq_up_button, & freq_down_button
+
+  error_run: set timer remaining for action LED
+  error_run: wait for reset button press / event
+
+  error_exit: enable all buttons
 }
 
-DEFAULT -[hidden]-> AWAKE
-INIT -[hidden]-> SLEEP
-DEFAULT -[hidden]-> SLEEP
-AWAKE -[hidden]-> SLEEP
+INIT -r--> DEFAULT_SETUP : Successful Init
+DEFAULT_SETUP -d--> AWAKE : Successful setup
+AWAKE -u--> DEFAULT_SETUP: reset button pressed
+ERROR -u--> DEFAULT_SETUP: reset button pressed
+SLEEP -u--> DEFAULT_SETUP: reset button pressed
+AWAKE --> SLEEP: sleep button pressed
+SLEEP ---> AWAKE: sleep button pressed
+AWAKE --> ERROR: freq <1Hz
+AWAKE --> ERROR: freq >5Hz
 
-INIT -r--> DEFAULT : Successful Init
-DEFAULT -d--> AWAKE : Successful setup
-AWAKE -u-> DEFAULT : reset button
-ERROR -u-> DEFAULT: reset button
-AWAKE -d-> SLEEP: sleep button
-SLEEP -u-> AWAKE: sleep button
-SLEEP -u-> DEFAULT: reset button
-
-AWAKE_ENTRY --> ERROR: freq <1Hz
-AWAKE_ENTRY --> ERROR: freq >5Hz
-
-INIT -d-> [*] : batteries dead
-DEFAULT -d-> [*] : batteries dead
-AWAKE -d-> [*] : batteries dead
-SLEEP -d-> [*] : batteries dead
+INIT --> [*] : batteries dead
+DEFAULT_SETUP --> [*] : batteries dead
+AWAKE --> [*] : batteries dead
+SLEEP --> [*] : batteries dead
 @enduml
