@@ -70,7 +70,7 @@ struct led {
 struct led heartbeat_led_status = {
     .time1 = 0,
     .time2 = 0,
-    .illuminated = false
+    .illuminated = true
 };
 
 struct led iv_pump_led_status = {
@@ -104,31 +104,37 @@ K_THREAD_DEFINE(heartbeat_thread_id, 1024, heartbeat_thread, NULL, NULL, NULL, 5
 
 void heartbeat_thread(void *a, void *b, void *c) {
     while (1) {
+        gpio_pin_set_dt(&heartbeat_led, 1);
         k_msleep(250);  // scheduler can run other tasks now
-        LOG_INF("Heartbeat LED toggling ON...");
         gpio_pin_toggle_dt(&heartbeat_led);
-        int64_t current_tick = k_uptime_ticks();
-        heartbeat_led_status.time1 = heartbeat_led_status.time2;
-        heartbeat_led_status.time2 = k_ticks_to_ns_near64(current_tick);
-        heartbeat_led_status.illuminated = !heartbeat_led_status.illuminated;
-
-        if(heartbeat_led_event) {
-            heartbeat_led_event = 0;
-            LOG_INF("Heartbeat LED toggled time = %lld ns", 2*(heartbeat_led_status.time2 - heartbeat_led_status.time1));
-        }
-
         k_msleep(750); // scheduler can run other tasks now
-        LOG_INF("Heartbeat LED toggling OFF...");
         gpio_pin_toggle_dt(&heartbeat_led);
-        current_tick = k_uptime_ticks();
-        heartbeat_led_status.time1 = heartbeat_led_status.time2;
-        heartbeat_led_status.time2 = k_ticks_to_ns_near64(current_tick);
-        heartbeat_led_status.illuminated = !heartbeat_led_status.illuminated;
 
-        if(heartbeat_led_event) {
-            heartbeat_led_event = 0;
-            LOG_INF("Heartbeat LED toggled time = %lld ns", 2*(heartbeat_led_status.time2 - heartbeat_led_status.time1));
-        }
+        // k_msleep(250);  // scheduler can run other tasks now
+        // LOG_INF("Heartbeat LED toggling ON...");
+        // gpio_pin_toggle_dt(&heartbeat_led);
+        // int64_t current_tick = k_uptime_ticks();
+        // // heartbeat_led_status.time1 = heartbeat_led_status.time2;
+        // // heartbeat_led_status.time2 = k_ticks_to_ns_near64(current_tick);
+        // // heartbeat_led_status.illuminated = !heartbeat_led_status.illuminated;
+
+        // // if(heartbeat_led_event) {
+        // //     heartbeat_led_event = 0;
+        // //     LOG_INF("Heartbeat LED toggled time = %lld ns", 2*(heartbeat_led_status.time2 - heartbeat_led_status.time1));
+        // // }
+
+        // k_msleep(750); // scheduler can run other tasks now
+        // LOG_INF("Heartbeat LED toggling OFF...");
+        // gpio_pin_toggle_dt(&heartbeat_led);
+        // current_tick = k_uptime_ticks();
+        // heartbeat_led_status.time1 = heartbeat_led_status.time2;
+        // heartbeat_led_status.time2 = k_ticks_to_ns_near64(current_tick);
+        // heartbeat_led_status.illuminated = !heartbeat_led_status.illuminated;
+
+        // if(heartbeat_led_event) {
+        //     heartbeat_led_event = 0;
+        //     LOG_INF("Heartbeat LED toggled time = %lld ns", 2*(heartbeat_led_status.time2 - heartbeat_led_status.time1));
+        // }
     } 
 }
 
@@ -269,29 +275,23 @@ static void init_run(void *o)
 
 }
 
-static void default_entry(void *o)
-{
-    LOG_INF("In default setup entry state.");
-    // s_obj.error = gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_EDGE_TO_ACTIVE); 
-    // if (s_obj.error < 0) {
-    //     LOG_ERR("Cannot attach callback to sw0.");
-    // }
-    // s_obj.error = gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_EDGE_TO_ACTIVE); 
-    // if (s_obj.error < 0) {
-    //     LOG_ERR("Cannot attach callback to sw3.");
-    // }
-    // s_obj.error = gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_EDGE_TO_ACTIVE); 
-    // if (s_obj.error < 0) {
-    //     LOG_ERR("Cannot attach callback to sw1.");
-    // }
-    // s_obj.error = gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_EDGE_TO_ACTIVE); 
-    // if (s_obj.error < 0) {
-    //     LOG_ERR("Cannot attach callback to sw2.");
-    // }
+// static void default_entry(void *o)
+// {
+//     LOG_INF("In default setup entry state.");
     
+// }
+
+static void default_run(void *o)
+{
+    LOG_INF("In default run state.");
+
+    // last_action_led_toggle_freq = LED_BLINK_FREQ_HZ;
+    // s_obj.last_action_led_toggle_freq = LED_BLINK_FREQ_HZ;
+
     s_obj.last_action_led_toggle_freq = LED_BLINK_FREQ_HZ;
-    gpio_pin_set_dt(&iv_pump_led, iv_pump_led_status.illuminated);
-    iv_pump_led_status.illuminated = iv_pump_led_status.illuminated;
+
+    gpio_pin_set_dt(&iv_pump_led, 1);
+    iv_pump_led_status.illuminated = 1;
 
     gpio_pin_set_dt(&buzzer_led, !iv_pump_led_status.illuminated);
     buzzer_led_status.illuminated = !iv_pump_led_status.illuminated;
@@ -299,35 +299,6 @@ static void default_entry(void *o)
     // gpio_pin_set_dt(&error_led, 0); // ensure error LED is off
 
     k_timer_start(&timer_action, K_MSEC(1000 / (2 * s_obj.last_action_led_toggle_freq)), K_MSEC(1000 / (2 * s_obj.last_action_led_toggle_freq)));
-
-    // gpio_pin_set_dt(&iv_pump_led, 1);
-    // iv_pump_led_status.illuminated = 1;
-
-    // gpio_pin_set_dt(&buzzer_led, 0);
-    // buzzer_led_status.illuminated = 0;
-    // gpio_pin_set_dt(&iv_pump_led, iv_pump_led_status.illuminated);
-    // iv_pump_led_status.illuminated = iv_pump_led_status.illuminated;
-
-    // gpio_pin_set_dt(&buzzer_led, !iv_pump_led_status.illuminated);
-    // buzzer_led_status.illuminated = !iv_pump_led_status.illuminated;
-}
-
-static void default_run(void *o)
-{
-    LOG_INF("In default setup state.");
-
-    // last_action_led_toggle_freq = LED_BLINK_FREQ_HZ;
-    // s_obj.last_action_led_toggle_freq = LED_BLINK_FREQ_HZ;
-
-    gpio_pin_set_dt(&iv_pump_led, iv_pump_led_status.illuminated);
-    iv_pump_led_status.illuminated = iv_pump_led_status.illuminated;
-
-    gpio_pin_set_dt(&buzzer_led, !iv_pump_led_status.illuminated);
-    buzzer_led_status.illuminated = !iv_pump_led_status.illuminated;
-
-    // gpio_pin_set_dt(&error_led, 0); // ensure error LED is off
-
-    k_timer_start(&timer_action, K_MSEC(1000 / (2 * LED_BLINK_FREQ_HZ)), K_MSEC(1000 / (2 * LED_BLINK_FREQ_HZ)));
 
     smf_set_state(SMF_CTX(&s_obj), &machine_states[AWAKE_RUN]);
     // return SMF_EVENT_HANDLED;
@@ -545,7 +516,7 @@ static void error_exit(void *o)
 // define states for state machine
 static const struct smf_state machine_states[] = {
     [INIT] = SMF_CREATE_STATE(NULL, init_run, NULL, NULL, NULL),
-    [DEFAULT_SETUP] = SMF_CREATE_STATE(default_entry, default_run, NULL /*default_exit*/, NULL, NULL),
+    [DEFAULT_SETUP] = SMF_CREATE_STATE(NULL, default_run, NULL /*default_exit*/, NULL, NULL),
     [AWAKE_RUN] = SMF_CREATE_STATE(awake_entry, awake_run, awake_exit, NULL, NULL),
     [SLEEP] = SMF_CREATE_STATE(NULL, sleep_run, sleep_exit, NULL, NULL),
     [ERROR] = SMF_CREATE_STATE(error_entry, error_run, error_exit, NULL, NULL),
