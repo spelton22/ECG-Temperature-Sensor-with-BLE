@@ -539,6 +539,7 @@ void duration_timer_interval_expiry_handler(struct k_timer *duration_timer){
     k_timer_stop(&on_timer);
     k_timer_stop(&off_timer);
     gpio_pin_set_dt(&iv_pump_led, 0);
+    
     int64_t current_tick = k_uptime_ticks();
     s_obj.time1_duration_timer = s_obj.time2_duration_timer;
     s_obj.time2_duration_timer = k_ticks_to_ns_near64(current_tick);
