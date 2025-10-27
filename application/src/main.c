@@ -136,7 +136,7 @@ void heartbeat_thread(void *a, void *b, void *c) {
 
 static const struct smf_state machine_states[];
 
-enum machine_state { INIT, DEFAULT_SETUP, AWAKE, SLEEP, ERROR, ADC_READ, ADC_BLINK, IDLE };
+enum machine_state { INIT, DEFAULT_SETUP, AWAKE, SLEEP, ERROR, ADC_READ, ADC_BLINK, IDLE, WAIT };
 
 struct s_object {
     /* This must be first */
@@ -327,24 +327,18 @@ static void adc_read_run(void *o)
 {   
     LOG_INF("In ADC read run state.");
     // aquition & check if valid
-    s_obj.adc_read_value = adc_read(adc_vadc.dev, &sequence);
+    int ret = adc_read(adc_vadc.dev, &sequence);
 
-    if (s_obj.adc_read_value < 0) {
+    if (ret < 0) {
         LOG_ERR("Could not read (%d)", s_obj.error);
         smf_set_state(SMF_CTX(&s_obj), &machine_states[ERROR]);
     } else {
         LOG_DBG("Raw ADC Buffer: %d", buf);
-        smf_set_state(SMF_CTX(&s_obj), &machine_states[ADC_BLINK]);
+        // smf_set_state(SMF_CTX(&s_obj), &machine_states[ADC_BLINK]);
     }
-}
 
-static void adc_read_exit(void *o)
-{
-    LOG_INF("In ADC read exit state.");
-    // check voltage is in bounds, not go to blink if out of bouns and go to error , check valitiy 
     int32_t val_mv;  //note that adc_raw_to_millivolts_dt() takes a int32_t* to modify the value in place
     val_mv = buf;  // val_mv is now the raw ADC value
-    int ret;
     ret = adc_raw_to_millivolts_dt(&adc_vadc, &val_mv); // remember that the vadc struct containts all the DT parameters
     // val_mv now contains the ADC value in millivolts
     // add in some error checking
@@ -360,7 +354,7 @@ static void adc_read_exit(void *o)
 
 static void adc_blink_entry(void *o)
 {
-    LOG_INF("In ADC blink entry state.");
+    // LOG_INF("In ADC blink entry state.");
     // enable thinsg only in state and disable 
 
     gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_DISABLE);
@@ -369,67 +363,43 @@ static void adc_blink_entry(void *o)
     gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_DISABLE);
     s_obj.timer_done = 0;
 
-    /*
-        disable button0 from being pressed while in this state
-        set up timers for blinking
-            one timer for blink rate - gpio toggle rate 
-            one timer for 5 second duration (one shot timer)
-                when finished, kills timer1 and turns off LED1
-    */
-}
-
-static void adc_blink_run(void *o)
-{
-    LOG_INF("In ADC blink run state.");
-    // blink
-    /*
-        Linearly map 0-3.0 V measured on the AIN0 input to an LED1 blink rate of 1-5 Hz 
-            (e.g., 0 V -> 1 Hz; 3.0 V -> 5 Hz) with a duty cycle of 10%
-
-        LED1 should remaining blinking for 5 seconds after the button has been pressed.
-    */
-
-    // if(s_obj.adc_read_mv >= 0 && s_obj.adc_read_mv <= 600){
-    //     s_obj.last_action_led_toggle_freq = 1;
-    // } else if(s_obj.adc_read_mv > 600 && s_obj.adc_read_mv <= 1200){
-    //     s_obj.last_action_led_toggle_freq = 2;
-    // } else if(s_obj.adc_read_mv > 1200 && s_obj.adc_read_mv <= 1800){
-    //     s_obj.last_action_led_toggle_freq = 3;
-    // } else if(s_obj.adc_read_mv > 1800 && s_obj.adc_read_mv <= 2400){
-    //     s_obj.last_action_led_toggle_freq = 4;
-    // } else if(s_obj.adc_read_mv > 2400 && s_obj.adc_read_mv <= 3000){
-    //     s_obj.last_action_led_toggle_freq = 5;
-    // }
-
     LOG_INF("ADC reading (mV): %d", s_obj.adc_read_mv);
-    if(s_obj.adc_read_mv > 0 && s_obj.adc_read_mv < 3000) {
-        s_obj.last_action_led_toggle_freq  = 1 + ((s_obj.adc_read_mv * (5 - 1)) / 3000); // map 0-3000 mV to 1-5 Hz
+    if(s_obj.adc_read_mv > 0 ) {
+        // added 0.2 buffer due to wire resistance and other factors
+        // LOG_INF("!!!!!!!!!!! action led toggle freq = %d\n", s_obj.adc_read_mv);
+        s_obj.adc_read_mv += 200; // add 200 mV buffer to reading
+        s_obj.last_action_led_toggle_freq  = 1 + ((s_obj.adc_read_mv * (5 - 1)) / 3000) ; // map 0-3000 mV to 1-5 Hz 
         LOG_INF("Mapped frequency (Hz): %d", s_obj.last_action_led_toggle_freq);
 
         s_obj.adc_on_time_ms = (1000 / s_obj.last_action_led_toggle_freq) / 10; // 10% duty cycle
         s_obj.adc_off_time_ms = (1000 / s_obj.last_action_led_toggle_freq) - s_obj.adc_on_time_ms;
+    
+        gpio_pin_set_dt(&iv_pump_led, 1);
+        LOG_INF("Starting LED blink timers: ON time (ms): %d, OFF time (ms): %d", s_obj.adc_on_time_ms, s_obj.adc_off_time_ms);
+        k_timer_start(&on_timer, K_MSEC(s_obj.adc_on_time_ms), K_NO_WAIT);
+        // k_timer_start(&off_timer, K_MSEC(s_obj.adc_off_time_ms), K_NO_WAIT);
+        LOG_INF("Starting duration timer for 5 seconds.");
+        k_timer_start(&duration_timer, K_MSEC(5000), K_NO_WAIT);
 
-        if(s_obj.timer_done != 1){
-            gpio_pin_set_dt(&iv_pump_led, 1);
-            LOG_INF("Starting LED blink timers: ON time (ms): %d, OFF time (ms): %d", s_obj.adc_on_time_ms, s_obj.adc_off_time_ms);
-            k_timer_start(&on_timer, K_MSEC(s_obj.adc_on_time_ms), K_NO_WAIT);
-            // k_timer_start(&off_timer, K_MSEC(s_obj.adc_off_time_ms), K_NO_WAIT);
-            LOG_INF("Starting duration timer for 5 seconds.");
-            k_timer_start(&duration_timer, K_MSEC(5000), K_NO_WAIT);
-        }
-        // if(s_obj.timer_done == 1){
-        //     s_obj.timer_done = 0;
-        //     smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);  
-        //     return;
-        // }
+        // smf_set_state(SMF_CTX(&s_obj), &machine_states[WAIT]); 
 
-        smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]); 
-
-        // timer should set state back to IDLE after 5 seconds
-
+        // can add a k_event_wait() here to wait for the duration timer to expire
     } else {
         LOG_ERR("ADC reading out of bounds for blinking.");
         smf_set_state(SMF_CTX(&s_obj), &machine_states[ERROR]);
+    }
+
+}
+
+static void adc_blink_run(void *o)
+{
+    // LOG_INF("In ADC blink run state.");
+    // blink
+    
+     if(s_obj.timer_done == 1){
+        s_obj.timer_done = 0;
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);  
+        return;
     }
 
     /*
@@ -456,12 +426,23 @@ static void adc_blink_exit(void *o)
 
 }
 
+static void wait_run(void *o)
+{
+    LOG_INF("In wait run state.");
+    if(s_obj.timer_done == 1){
+        s_obj.timer_done = 0;
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);  
+        return;
+    }
+}
+
 // define states for state machine
 static const struct smf_state machine_states[] = {
     [INIT] = SMF_CREATE_STATE(NULL, init_run, NULL, NULL, NULL),
     [IDLE] = SMF_CREATE_STATE(idle_entry, idle_run, NULL, NULL, NULL),
-    [ADC_READ] = SMF_CREATE_STATE(adc_read_entry, adc_read_run, adc_read_exit, NULL, NULL),
+    [ADC_READ] = SMF_CREATE_STATE(adc_read_entry, adc_read_run, NULL, NULL, NULL),
     [ADC_BLINK] = SMF_CREATE_STATE(adc_blink_entry, adc_blink_run, adc_blink_exit, NULL, NULL), 
+    [WAIT] = SMF_CREATE_STATE(NULL, wait_run, NULL, NULL, NULL),
     [ERROR] = SMF_CREATE_STATE(error_entry, error_run, error_exit, NULL, NULL),
 };
 
@@ -528,19 +509,19 @@ void configure_buttons(void) {
 }
 
 void on_timer_interval_expiry_handler(struct k_timer *on_timer){
-    LOG_INF("ON timer expired. Starting OFF timer.");
+    // LOG_INF("ON timer expired. Starting OFF timer.");
     gpio_pin_set_dt(&iv_pump_led, 0);
     k_timer_start(&off_timer, K_MSEC(s_obj.adc_off_time_ms), K_NO_WAIT);
 }
 
 void off_timer_interval_expiry_handler(struct k_timer *off_timer){
-    LOG_INF("OFF timer expired. Starting ON timer.");
+    // LOG_INF("OFF timer expired. Starting ON timer.");
     gpio_pin_set_dt(&iv_pump_led, 1);
     k_timer_start(&on_timer, K_MSEC(s_obj.adc_on_time_ms), K_NO_WAIT);
 }
 
 void duration_timer_interval_expiry_handler(struct k_timer *duration_timer){
-    LOG_INF("Duration timer expired. Stopping ON and OFF timers.");
+    // LOG_INF("Duration timer expired. Stopping ON and OFF timers.");
     s_obj.timer_done = 1;
     k_timer_stop(&on_timer);
     k_timer_stop(&off_timer);
@@ -591,3 +572,6 @@ void duration_timer_interval_expiry_handler(struct k_timer *duration_timer){
         // pass informartion related to the thread 
 
         // can be put in a state that just does the blinking for 5 seconds and then exits to idle state
+
+
+        // k uptime ticks 
