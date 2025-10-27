@@ -155,6 +155,9 @@ struct s_object {
     int32_t adc_off_time_ms ;
     int timer_done;
 
+    int64_t time1_duration_timer;
+    int64_t time2_duration_timer;
+
 } s_obj;
 
 
@@ -249,8 +252,11 @@ static void init_run(void *o)
     s_obj.action_led_event =0;
     s_obj.error = 0;
 
-    iv_pump_led_status.illuminated = 1;
+    iv_pump_led_status.illuminated = 0;
     buzzer_led_status.illuminated = 0;
+
+    s_obj.time1_duration_timer = 0;
+    s_obj.time2_duration_timer = 0;
 
     gpio_pin_set_dt(&error_led, 0); // ensure error LED is off
 
@@ -379,6 +385,13 @@ static void adc_blink_entry(void *o)
         k_timer_start(&on_timer, K_MSEC(s_obj.adc_on_time_ms), K_NO_WAIT);
         // k_timer_start(&off_timer, K_MSEC(s_obj.adc_off_time_ms), K_NO_WAIT);
         LOG_INF("Starting duration timer for 5 seconds.");
+        int64_t current_tick = k_uptime_ticks();
+        s_obj.time1_duration_timer = s_obj.time2_duration_timer;
+        s_obj.time2_duration_timer = k_ticks_to_ns_near64(current_tick);
+        // LOG_INF("Duration Timer - Time1: %lld ns, Time2: %lld ns", s_obj.time1_duration_timer, s_obj.time2_duration_timer);
+
+
+        // time1_duration_timer
         k_timer_start(&duration_timer, K_MSEC(5000), K_NO_WAIT);
 
         // smf_set_state(SMF_CTX(&s_obj), &machine_states[WAIT]); 
@@ -526,6 +539,16 @@ void duration_timer_interval_expiry_handler(struct k_timer *duration_timer){
     k_timer_stop(&on_timer);
     k_timer_stop(&off_timer);
     gpio_pin_set_dt(&iv_pump_led, 0);
+    int64_t current_tick = k_uptime_ticks();
+    s_obj.time1_duration_timer = s_obj.time2_duration_timer;
+    s_obj.time2_duration_timer = k_ticks_to_ns_near64(current_tick);
+
+    int64_t duration_ns = s_obj.time2_duration_timer - s_obj.time1_duration_timer;
+
+    LOG_INF("5 Second Duration Timer time = %lld ns", duration_ns);
+    LOG_INF("5 Second Duration Timer time = %lld s", duration_ns / 1000000000);
+
+
     smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]); 
 }
 
