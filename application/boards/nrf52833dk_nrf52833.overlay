@@ -1,5 +1,9 @@
 / {
-	aliases {
+        zephyr,user {
+            io-channels = <&adc 0>; // need to "activate" these channels for IO usage
+        };
+
+        aliases {
         // add your aliases here; examples:
                 heartbeat = &led0;  // this corresponds to LED1 on the board
                 ivpump = &led1;
@@ -10,46 +14,23 @@
                 frequpbutton = &button1;
                 freqdownbutton = &button2;
                 resetbutton = &button3;
-	};
+                vadc = &vadc;
+        };
+};
+    // This is modifying the existing ADC node in the DT
+&adc {
+        #address-cells = <1>;
+        #size-cells = <0>;
 
-        // buttons {
-        //         compatible = "gpio-keys";
-        //         sleepbutton: button_0 {
-        //         gpios = <&gpio0 11 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-        //         label = "Push button";
-        //         };
-        //         frequpbutton: button_1 {
-        //         gpios = <&gpio0 12 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-        //         label = "Frequency Up button";
-        //         };
-        //         freqdownbutton: button_2 {
-        //         gpios = <&gpio0 24 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-        //         label = "Frequency Down button";    
-        //         };
-
-        //         resetbutton: button_3 {
-        //         gpios = <&gpio0 25 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-        //         label = "Reset button";
-        //         };
-        // };
-
-        // leds {
-        //         compatible = "gpio-leds";
-        //         heartbeat: led_0 {
-        //         gpios = <&gpio0 13 GPIO_ACTIVE_LOW>;
-        //         label = "Heartbeat LED";
-        //         };
-        //         ivpump: led_1 {
-        //         gpios = <&gpio0 14 GPIO_ACTIVE_LOW>;
-        //         label = "IV Pump LED";
-        //         };
-        //         buzzer: led_2 {
-        //         gpios = <&gpio0 15 GPIO_ACTIVE_LOW>;
-        //         label = "Buzzer LED";
-        //         };
-        //         error: led_3 {
-        //         gpios = <&gpio0 16 GPIO_ACTIVE_LOW>;
-        //         label = "Error LED";
-        //         };
-        // };
+        vadc: channel@0 {
+                reg = <0>;  // channel number
+                zephyr,reference = "ADC_REF_INTERNAL";  // voltage ref for SA (0.6 V)
+                zephyr,gain = "ADC_GAIN_1_5"; // gain factor to scale ref voltage (1/gain)
+                zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+                zephyr,input-positive = <NRF_SAADC_AIN0>; // P0.02
+                zephyr,resolution = <12>;  // bit depth
+                zephyr,vref-mv = <750>;
+                zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 40)>; 
+        };
+        status = "okay"; // enable the ADC
 };
