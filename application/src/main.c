@@ -7,6 +7,7 @@
 // #include <zephyr/drivers/pwm.h> // CONFIG_PWM=y
 #include <zephyr/smf.h> // CONFIG_SMF=y
 #include <zephyr/sys/util_macro.h>
+#include "calc_cycles.h"
 
 LOG_MODULE_REGISTER(main, LOG_LEVEL_DBG);
 
@@ -24,10 +25,9 @@ LOG_MODULE_REGISTER(main, LOG_LEVEL_DBG);
     .dev = DEVICE_DT_GET(DT_PARENT(DT_ALIAS(adc_alias))),      \
     .channel_id = DT_REG_ADDR(DT_ALIAS(adc_alias)),            \
     ADC_CHANNEL_CFG_FROM_DT_NODE(DT_ALIAS(adc_alias))          \
-} \
+} 
 
 static const struct adc_dt_spec adc_vadc = ADC_DT_SPEC_GET_BY_ALIAS(vadc);
-
 static const struct adc_dt_spec adc_vadc_diff = ADC_DT_SPEC_GET_BY_ALIAS(diffadc);
 
 int16_t buf;
@@ -64,6 +64,7 @@ void decrease_action_led_blink_frequency(void);
 void heartbeat_blink(int64_t current_time);
 void configure_buttons(void);
 void read_adc(void);
+int calc_cycles(int16_t *buffer, int buffer_size);
 
 uint8_t button_events_bit_array = 0x0;
 
@@ -250,6 +251,12 @@ static void init_run(void *o)
         LOG_ERR("Could not setup ADC channel (%d)", s_obj.error);
         return ;
     }
+
+    s_obj.error = adc_channel_setup_dt(&adc_vadc_diff);
+    if (s_obj.error < 0) {
+        LOG_ERR("Could not setup ADC channel (%d)", s_obj.error);
+        return ;
+    }
     // associate callback with GPIO pin
     configure_buttons();
     // populate CB struct with information about the CB function and pin
@@ -339,7 +346,6 @@ static void idle_run(void *o)
         smf_set_state(SMF_CTX(&s_obj), &machine_states[ADC_DIFF_READ]);
         return;
     }
-
 }
 
 static void adc_read_entry(void *o)
@@ -395,6 +401,7 @@ static void adc_blink_entry(void *o)
     gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_DISABLE);
     gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_DISABLE);
     gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_DISABLE);
+
     s_obj.timer_done = 0;
 
     LOG_INF("ADC reading (mV): %d", s_obj.adc_read_mv);
@@ -414,8 +421,6 @@ static void adc_blink_entry(void *o)
         s_obj.time1_duration_timer = s_obj.time2_duration_timer;
         s_obj.time2_duration_timer = k_ticks_to_ns_near64(current_tick);
         // LOG_INF("Duration Timer - Time1: %lld ns, Time2: %lld ns", s_obj.time1_duration_timer, s_obj.time2_duration_timer);
-
-
         // time1_duration_timer
         k_timer_start(&duration_timer, K_MSEC(5000), K_NO_WAIT);
 
@@ -433,25 +438,11 @@ static void adc_blink_run(void *o)
 {
     // LOG_INF("In ADC blink run state.");
     // blink
-    
      if(s_obj.timer_done == 1){
         s_obj.timer_done = 0;
         smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);  
         return;
     }
-
-    /*
-    0V = 1 Hz
-        10% duty cycle = on for 100 ms, off for 900 ms
-    0.75V = 2 Hz
-        10% duty cycle = on for 50 ms, off for 450 ms
-    1.5V = 3 Hz
-        10% duty cycle = on for 33 ms, off for 267 ms
-    2.25V = 4 Hz
-        10% duty cycle = on for 25 ms, off for 225 ms
-    3V = 5 Hz -> 10% 
-        10% duty cycle = on for 20 ms, off for 180 ms
-    */
 }
 
 static void adc_blink_exit(void *o)
@@ -467,18 +458,44 @@ static void adc_blink_exit(void *o)
 static void adc_diff_entry(void *o)
 {
     LOG_INF("In ADC diff entry state.");
-
+    LOG_INF("Measuring %s (channel %d)... ", adc_vadc_diff.dev->name, adc_vadc_diff.channel_id);
     // Disable all button interrupts
     // Initialize the differential ADC sequence
+    (void)adc_sequence_init_dt(&adc_vadc_diff, &sequence_diff);
+
+    gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_DISABLE);
+    gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_DISABLE);
+    gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_DISABLE);
+    gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_DISABLE);
 }
 
 static void adc_diff_run(void *o)
 {
     LOG_INF("In ADC diff run state.");
-    //Call adc_read() once with the buffered sequence
+    // Call adc_read() once with the buffered sequence
     // Check for errors - go to ERROR state if failed
     // On success - transition to ADC_DIFF_RUN
 
+    // Convert raw ADC values to millivolts
+    // Log the HEX array of samples
+    // Call your calc_cycles() function
+    // Log the number of cycles detected
+    // Return to IDLE
+
+    int ret = adc_read(adc_vadc_diff.dev, &sequence_diff);
+    if (ret < 0) {
+        LOG_ERR("Could not read differential ADC (%d)", ret);
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[ERROR]);
+    } else {
+        LOG_DBG("Differential ADC read successful.");
+        // smf_set_state(SMF_CTX(&s_obj), &machine_states[ADC_DIFF_RUN]);
+    }
+    LOG_INF("Raw Differential ADC Buffer first value: %d", diff_adc_buffer[0]);
+
+    LOG_HEXDUMP_INF(diff_adc_buffer, sizeof(diff_adc_buffer), "Differential ADC Samples:");
+    int cycles = calc_cycles(diff_adc_buffer, BUFFER_ARRAY_LEN);
+    LOG_INF("Number of cycles detected: %d", cycles);
+    smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);
 }
 
 static void adc_diff_exit(void *o)
@@ -488,26 +505,26 @@ static void adc_diff_exit(void *o)
     configure_buttons();
 }
 
-static void adc_diff_run_entry(void *o)
-{
-    LOG_INF("In ADC diff run entry state.");
-    // Convert raw ADC values to millivolts
-    // Log the HEX array of samples
-    // Call your calc_cycles() function
-    // Log the number of cycles detected
-    // Return to IDLE
-}
+// static void adc_diff_run_entry(void *o)
+// {
+//     LOG_INF("In ADC diff run entry state.");
+//     // Convert raw ADC values to millivolts
+//     // Log the HEX array of samples
+//     // Call your calc_cycles() function
+//     // Log the number of cycles detected
+//     // Return to IDLE
+// }
 
 
-static void adc_diff_run_run(void *o)
-{
-    LOG_INF("In ADC diff run run state.");
-}
+// static void adc_diff_run_run(void *o)
+// {
+//     LOG_INF("In ADC diff run run state.");
+// }
 
-static void adc_diff_run_exit(void *o)
-{
-    LOG_INF("In ADC diff run exit state.");
-}
+// static void adc_diff_run_exit(void *o)
+// {
+//     LOG_INF("In ADC diff run exit state.");
+// }
 
 // define states for state machine
 static const struct smf_state machine_states[] = {
@@ -516,7 +533,7 @@ static const struct smf_state machine_states[] = {
     [ADC_READ] = SMF_CREATE_STATE(adc_read_entry, adc_read_run, NULL, NULL, NULL),
     [ADC_BLINK] = SMF_CREATE_STATE(adc_blink_entry, adc_blink_run, adc_blink_exit, NULL, NULL), 
     [ADC_DIFF_READ] = SMF_CREATE_STATE(adc_diff_entry, adc_diff_run, adc_diff_exit, NULL, NULL),
-    [ADC_DIFF_RUN] = SMF_CREATE_STATE(adc_diff_run_entry, adc_diff_run_run, adc_diff_run_exit, NULL, NULL),
+    // [ADC_DIFF_RUN] = SMF_CREATE_STATE(adc_diff_run_entry, adc_diff_run_run, adc_diff_run_exit, NULL, NULL),
     [ERROR] = SMF_CREATE_STATE(error_entry, error_run, error_exit, NULL, NULL),
 };
 
@@ -608,5 +625,5 @@ void duration_timer_interval_expiry_handler(struct k_timer *duration_timer){
     LOG_INF("5 Second Duration Timer time = %lld ns", duration_ns);
     LOG_INF("5 Second Duration Timer time = %lld s", duration_ns / 1000000000);
 
-    smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]); 
+    // smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]); 
 }
