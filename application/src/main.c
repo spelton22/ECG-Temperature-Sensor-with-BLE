@@ -136,7 +136,7 @@ void heartbeat_thread(void *a, void *b, void *c) {
 
 static const struct smf_state machine_states[];
 
-enum machine_state { INIT, DEFAULT_SETUP, AWAKE, SLEEP, ERROR, ADC_READ, ADC_BLINK, IDLE, WAIT };
+enum machine_state { INIT, DEFAULT_SETUP, AWAKE, SLEEP, ERROR, ADC_READ, ADC_BLINK, IDLE };
 
 struct s_object {
     /* This must be first */
@@ -373,7 +373,7 @@ static void adc_blink_entry(void *o)
     if(s_obj.adc_read_mv > 0 ) {
         // added 0.2 buffer due to wire resistance and other factors
         // LOG_INF("!!!!!!!!!!! action led toggle freq = %d\n", s_obj.adc_read_mv);
-        s_obj.adc_read_mv += 200; // add 200 mV buffer to reading
+        // s_obj.adc_read_mv += 200; // add 200 mV buffer to reading
         s_obj.last_action_led_toggle_freq  = 1 + ((s_obj.adc_read_mv * (5 - 1)) / 3000) ; // map 0-3000 mV to 1-5 Hz 
         LOG_INF("Mapped frequency (Hz): %d", s_obj.last_action_led_toggle_freq);
 
@@ -435,19 +435,19 @@ static void adc_blink_exit(void *o)
     // clean up things you just run 
     configure_buttons();
     gpio_pin_set_dt(&iv_pump_led, 0);
-    gpio_pin_set_dt(&buzzer_led, 0);
+    // gpio_pin_set_dt(&buzzer_led, 0);
 
 }
 
-static void wait_run(void *o)
-{
-    LOG_INF("In wait run state.");
-    if(s_obj.timer_done == 1){
-        s_obj.timer_done = 0;
-        smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);  
-        return;
-    }
-}
+// static void wait_run(void *o)
+// {
+//     LOG_INF("In wait run state.");
+//     if(s_obj.timer_done == 1){
+//         s_obj.timer_done = 0;
+//         smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);  
+//         return;
+//     }
+// }
 
 // define states for state machine
 static const struct smf_state machine_states[] = {
@@ -455,7 +455,7 @@ static const struct smf_state machine_states[] = {
     [IDLE] = SMF_CREATE_STATE(idle_entry, idle_run, NULL, NULL, NULL),
     [ADC_READ] = SMF_CREATE_STATE(adc_read_entry, adc_read_run, NULL, NULL, NULL),
     [ADC_BLINK] = SMF_CREATE_STATE(adc_blink_entry, adc_blink_run, adc_blink_exit, NULL, NULL), 
-    [WAIT] = SMF_CREATE_STATE(NULL, wait_run, NULL, NULL, NULL),
+    // [WAIT] = SMF_CREATE_STATE(NULL, wait_run, NULL, NULL, NULL),
     [ERROR] = SMF_CREATE_STATE(error_entry, error_run, error_exit, NULL, NULL),
 };
 
