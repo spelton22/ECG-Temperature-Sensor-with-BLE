@@ -136,7 +136,7 @@ void heartbeat_thread(void *a, void *b, void *c) {
 
 static const struct smf_state machine_states[];
 
-enum machine_state { INIT, DEFAULT_SETUP, AWAKE, SLEEP, ERROR, ADC_READ, ADC_BLINK, IDLE };
+enum machine_state { INIT, DEFAULT_SETUP, AWAKE, SLEEP, ERROR, ADC_READ, ADC_BLINK, IDLE, EXTRA_SAMPLES };
 
 struct s_object {
     /* This must be first */
@@ -306,10 +306,14 @@ static void idle_entry(void *o)
 static void idle_run(void *o)
 {
     LOG_INF("In idle run state.");
-    uint32_t event = k_event_wait(&button_events, SLEEP_BUTTON_EVENT , true, K_FOREVER);
+    uint32_t event = k_event_wait(&button_events, SLEEP_BUTTON_EVENT | FREQ_UP_BUTTON_EVENT, true, K_FOREVER);
 
     if(event & SLEEP_BUTTON_EVENT){
         smf_set_state(SMF_CTX(&s_obj), &machine_states[ADC_READ]);
+        return;
+    }
+    if(event & FREQ_UP_BUTTON_EVENT){
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[EXTRA_SAMPLES]);
         return;
     }
 }
