@@ -3,7 +3,7 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/gpio.h> 
 #include <zephyr/logging/log.h>  // needs CONFIG_LOG=y in your prj.conf
-// #include <zephyr/drivers/adc.h> // CONFIG_ADC=y
+#include <zephyr/drivers/adc.h> // CONFIG_ADC=y
 // #include <zephyr/drivers/pwm.h> // CONFIG_PWM=y
 #include <zephyr/smf.h> // CONFIG_SMF=y
 #include <zephyr/sys/util_macro.h>
@@ -17,13 +17,30 @@ LOG_MODULE_REGISTER(main, LOG_LEVEL_DBG);
 #define FREQ_DOWN_INC_HZ 1 
 #define ACTION_BUTTON_MIN_THRESHOLD_HZ 1
 #define ACTION_BUTTON_MAX_THRESHOLD_HZ 5
+#define BUFFER_ARRAY_LEN 50  // number of samples to store in buffer
 
+#define ADC_DT_SPEC_GET_BY_ALIAS(adc_alias)                    \
+{                                                            \
+    .dev = DEVICE_DT_GET(DT_PARENT(DT_ALIAS(adc_alias))),      \
+    .channel_id = DT_REG_ADDR(DT_ALIAS(adc_alias)),            \
+    ADC_CHANNEL_CFG_FROM_DT_NODE(DT_ALIAS(adc_alias))          \
+}                                                            \
+
+static const struct adc_dt_spec adc_vadc = ADC_DT_SPEC_GET_BY_ALIAS(vadc);
+
+int16_t buf;
+
+struct adc_sequence sequence = {
+    .buffer = &buf,
+    .buffer_size = sizeof(buf), // bytes
+};
 
 // declare function prototypes
 void increase_action_led_blink_frequency(void);
 void decrease_action_led_blink_frequency(void);
 void heartbeat_blink(int64_t current_time);
 void configure_buttons(void);
+void read_adc(void);
 
 uint8_t button_events_bit_array = 0x0;
 
@@ -33,9 +50,17 @@ K_EVENT_DEFINE(button_events);
 #define FREQ_DOWN_BUTTON_EVENT BIT(2)
 #define RESET_BUTTON_EVENT BIT(3)
 
+//ADC timer
+void on_timer_interval_expiry_handler(struct k_timer *on_timer);
+void off_timer_interval_expiry_handler(struct k_timer *off_timer);
+void duration_timer_interval_expiry_handler(struct k_timer *duration_timer);
+
+K_TIMER_DEFINE(on_timer, on_timer_interval_expiry_handler, NULL);
+K_TIMER_DEFINE(off_timer, off_timer_interval_expiry_handler, NULL);
+K_TIMER_DEFINE(duration_timer, duration_timer_interval_expiry_handler, NULL);
+
 //timer functions
 void action_timer_expiry_handler(struct k_timer *timer_action);
-
 K_TIMER_DEFINE(timer_action, action_timer_expiry_handler, NULL);
 
 // define globals and DT-based hardware structs
@@ -92,7 +117,6 @@ struct led error_led_status = {
     .illuminated = false
 };
 
-
 int heartbeat_led_event = 0;
 
 void heartbeat_thread(void *, void *, void *);
@@ -106,33 +130,13 @@ void heartbeat_thread(void *a, void *b, void *c) {
         gpio_pin_toggle_dt(&heartbeat_led);
         k_msleep(750); // scheduler can run other tasks now
         gpio_pin_toggle_dt(&heartbeat_led);
-        
-        // int64_t current_tick = k_uptime_ticks();
-        // heartbeat_led_status.time1 = heartbeat_led_status.time2;
-        // heartbeat_led_status.time2 = k_ticks_to_ns_near64(current_tick);
-        // heartbeat_led_status.illuminated = !heartbeat_led_status.illuminated;
-
-        // if(heartbeat_led_event) {
-        //     heartbeat_led_event = 0;
-        //     LOG_INF("Heartbeat LED toggled time = %lld ns", 2*(heartbeat_led_status.time2 - heartbeat_led_status.time1));
-        // }
-
-        // current_tick = k_uptime_ticks();
-        // heartbeat_led_status.time1 = heartbeat_led_status.time2;
-        // heartbeat_led_status.time2 = k_ticks_to_ns_near64(current_tick);
-        // heartbeat_led_status.illuminated = !heartbeat_led_status.illuminated;
-
-        // if(heartbeat_led_event) {
-        //     heartbeat_led_event = 0;
-        //     LOG_INF("Heartbeat LED toggled time = %lld ns", 2*(heartbeat_led_status.time2 - heartbeat_led_status.time1));
-        // }
     } 
 }
 
 
 static const struct smf_state machine_states[];
 
-enum machine_state { INIT, DEFAULT_SETUP, AWAKE, SLEEP, ERROR };
+enum machine_state { INIT, DEFAULT_SETUP, AWAKE, SLEEP, ERROR, ADC_READ, ADC_BLINK, IDLE };
 
 struct s_object {
     /* This must be first */
@@ -141,9 +145,18 @@ struct s_object {
     int64_t last_action_led_toggle_time ;
     int sleep_button_pressed ;
     int timer_remaining ;
-    // int heartbeat_led_event ;
     int action_led_event ;
     int error;
+    int adc_read_value ;
+    int adc_read_mv ;
+    int return_value ;
+
+    int32_t adc_on_time_ms ;
+    int32_t adc_off_time_ms ;
+    int timer_done;
+
+    int64_t time1_duration_timer;
+    int64_t time2_duration_timer;
 
 } s_obj;
 
@@ -156,7 +169,6 @@ static void init_run(void *o)
         LOG_ERR("gpio0 interface not ready.");  // logging module output
         return ;  // exit code that will exit main()
     }
-
     // configure GPIO pin
     s_obj.error = gpio_pin_configure_dt(&sleep_button, GPIO_INPUT);
     if (s_obj.error < 0) {
@@ -203,6 +215,18 @@ static void init_run(void *o)
         return ;
     }
 
+    /* Check that the ADC interface is ready */
+    if (!device_is_ready(adc_vadc.dev)) {
+        LOG_ERR("ADC controller device(s) not ready");
+        return ;
+    }
+
+    /* Configure the ADC channel */
+    s_obj.error = adc_channel_setup_dt(&adc_vadc);
+    if (s_obj.error < 0) {
+        LOG_ERR("Could not setup ADC channel (%d)", s_obj.error);
+        return ;
+    }
     // associate callback with GPIO pin
     configure_buttons();
     // populate CB struct with information about the CB function and pin
@@ -228,128 +252,15 @@ static void init_run(void *o)
     s_obj.action_led_event =0;
     s_obj.error = 0;
 
-    iv_pump_led_status.illuminated = 1;
+    iv_pump_led_status.illuminated = 0;
     buzzer_led_status.illuminated = 0;
+
+    s_obj.time1_duration_timer = 0;
+    s_obj.time2_duration_timer = 0;
 
     gpio_pin_set_dt(&error_led, 0); // ensure error LED is off
 
-    smf_set_state(SMF_CTX(&s_obj), &machine_states[DEFAULT_SETUP]);
-}
-
-static void default_entry(void *o)
-{
-    LOG_INF("In default setup entry state.");
-
-    // configure_buttons();
-    s_obj.last_action_led_toggle_freq = LED_BLINK_FREQ_HZ;
-    gpio_pin_set_dt(&iv_pump_led, iv_pump_led_status.illuminated);
-    iv_pump_led_status.illuminated = iv_pump_led_status.illuminated;
-
-    gpio_pin_set_dt(&buzzer_led, !iv_pump_led_status.illuminated);
-    buzzer_led_status.illuminated = !iv_pump_led_status.illuminated;
-
-    k_timer_start(&timer_action, K_MSEC(1000 / (2 * s_obj.last_action_led_toggle_freq)), K_MSEC(1000 / (2 * s_obj.last_action_led_toggle_freq)));
-}
-
-static void default_run(void *o)
-{
-    LOG_INF("In default setup state.");
-
-    smf_set_state(SMF_CTX(&s_obj), &machine_states[AWAKE]);
-}
-
-static void awake_entry(void *o)
-{
-    LOG_INF("In awake entry state.");
-
-    configure_buttons();
-    gpio_pin_set_dt(&iv_pump_led, iv_pump_led_status.illuminated);
-    gpio_pin_set_dt(&buzzer_led, buzzer_led_status.illuminated);
-    k_timer_start(&timer_action, K_TICKS(s_obj.timer_remaining), K_MSEC(1000 / (2 * s_obj.last_action_led_toggle_freq)));
-
-}
-
-static void awake_run(void *o)
-{
-    LOG_INF("In awake run state.");
-    uint32_t event = k_event_wait(&button_events, 0xF, true, K_FOREVER);
-
-    if(event & SLEEP_BUTTON_EVENT){
-        smf_set_state(SMF_CTX(&s_obj), &machine_states[SLEEP]);
-        return;
-    }
-
-    if(event & RESET_BUTTON_EVENT){
-        smf_set_state(SMF_CTX(&s_obj), &machine_states[DEFAULT_SETUP]);
-        return;
-    }
-
-    if(event & FREQ_UP_BUTTON_EVENT) {
-        LOG_INF("frequency increase/up button pressed in awake run state."); 
-        increase_action_led_blink_frequency();
-        if(s_obj.last_action_led_toggle_freq > ACTION_BUTTON_MAX_THRESHOLD_HZ){
-            smf_set_state(SMF_CTX(&s_obj), &machine_states[ERROR]);
-            return;
-        } else {                    
-            k_timer_start(&timer_action, K_MSEC(1000 / (2 * s_obj.last_action_led_toggle_freq)), K_MSEC(1000 / (2 * s_obj.last_action_led_toggle_freq)));
-        }
-    }
-
-    if(event & FREQ_DOWN_BUTTON_EVENT) {
-        LOG_INF("frequency decrease/down button pressed in awake run state."); 
-        decrease_action_led_blink_frequency();
-        if(s_obj.last_action_led_toggle_freq < ACTION_BUTTON_MIN_THRESHOLD_HZ){
-            smf_set_state(SMF_CTX(&s_obj), &machine_states[ERROR]);
-            return;
-        }else {
-            k_timer_start(&timer_action, K_MSEC(1000 / (2 * s_obj.last_action_led_toggle_freq)), K_MSEC(1000 / (2 * s_obj.last_action_led_toggle_freq)));
-        }
-    }
-}
-
-static void awake_exit(void *o)
-{
-    LOG_INF("In awake exit state.");
-    k_timer_stop(&timer_action);
-    gpio_pin_set_dt(&iv_pump_led, 0);
-    gpio_pin_set_dt(&buzzer_led, 0);
-
-    gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_DISABLE);
-    gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_DISABLE);
-}
-
-static void sleep_run(void *o)
-{
-    LOG_INF("In sleep run state.");
-    s_obj.timer_remaining = k_timer_remaining_get(&timer_action);
-    LOG_INF("Timer remaining ticks: %d", s_obj.timer_remaining);
-
-    uint32_t event = k_event_wait(&button_events, SLEEP_BUTTON_EVENT | RESET_BUTTON_EVENT, true, K_FOREVER);
-
-    if (event & SLEEP_BUTTON_EVENT) {
-        LOG_INF("sleep button pressed again, waking up.");
-        smf_set_state(SMF_CTX(&s_obj), &machine_states[AWAKE]);
-    } 
-
-    if(event & RESET_BUTTON_EVENT) {
-        LOG_INF("reset button pressed in sleep state."); 
-        smf_set_state(SMF_CTX(&s_obj), &machine_states[DEFAULT_SETUP]);
-    } 
-}
-
-static void sleep_exit(void *o)
-{
-    LOG_INF("In sleep exit state.");
-    configure_buttons();
-    // s_obj.error = gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_EDGE_TO_ACTIVE); 
-    // if (s_obj.error < 0) {
-    //     LOG_ERR("Cannot attach callback to sw1.");
-    // }
-
-    // s_obj.error = gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_EDGE_TO_ACTIVE); 
-    // if (s_obj.error < 0) {
-    //     LOG_ERR("Cannot attach callback to sw2.");
-    // }
+    smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);
 }
 
 static void error_entry(void *o)
@@ -366,14 +277,14 @@ static void error_entry(void *o)
 static void error_run(void *o)
 {
     LOG_INF("In error run state.");
-    s_obj.timer_remaining = k_timer_remaining_get(&timer_action);
-    k_timer_stop(&timer_action);
+    // s_obj.timer_remaining = k_timer_remaining_get(&timer_action);
+    // k_timer_stop(&timer_action);
 
     uint32_t event = k_event_wait(&button_events, RESET_BUTTON_EVENT, true, K_FOREVER);
 
     if(event & RESET_BUTTON_EVENT) {
         LOG_INF("reset button pressed in error."); 
-        smf_set_state(SMF_CTX(&s_obj), &machine_states[DEFAULT_SETUP]);
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);
     }
 }
 
@@ -384,12 +295,167 @@ static void error_exit(void *o)
     configure_buttons();
 }
 
+static void idle_entry(void *o)
+{
+    LOG_INF("In idle entry state.");
+    configure_buttons();
+    gpio_pin_set_dt(&iv_pump_led, 0);
+    gpio_pin_set_dt(&buzzer_led, 0);
+}
+
+static void idle_run(void *o)
+{
+    LOG_INF("In idle run state.");
+    uint32_t event = k_event_wait(&button_events, SLEEP_BUTTON_EVENT , true, K_FOREVER);
+
+    if(event & SLEEP_BUTTON_EVENT){
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[ADC_READ]);
+        return;
+    }
+}
+
+static void adc_read_entry(void *o)
+{
+    LOG_INF("In ADC read entry state.");
+    // init adc sequence
+
+    LOG_INF("Measuring %s (channel %d)... ", adc_vadc.dev->name, adc_vadc.channel_id);
+
+    (void)adc_sequence_init_dt(&adc_vadc, &sequence);
+
+    gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_DISABLE);
+    gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_DISABLE);
+    gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_DISABLE);
+    gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_DISABLE);
+}
+
+static void adc_read_run(void *o)
+{   
+    LOG_INF("In ADC read run state.");
+    // aquition & check if valid
+    int ret = adc_read(adc_vadc.dev, &sequence);
+
+    if (ret < 0) {
+        LOG_ERR("Could not read (%d)", s_obj.error);
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[ERROR]);
+    } else {
+        LOG_DBG("Raw ADC Buffer: %d", buf);
+        // smf_set_state(SMF_CTX(&s_obj), &machine_states[ADC_BLINK]);
+    }
+
+    int32_t val_mv;  //note that adc_raw_to_millivolts_dt() takes a int32_t* to modify the value in place
+    val_mv = buf;  // val_mv is now the raw ADC value
+    ret = adc_raw_to_millivolts_dt(&adc_vadc, &val_mv); // remember that the vadc struct containts all the DT parameters
+    // val_mv now contains the ADC value in millivolts
+    // add in some error checking
+    s_obj.adc_read_mv = val_mv;
+    if (ret < 0) {
+        LOG_ERR("Buffer cannot be converted to mV; returning raw buffer value.");
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[ERROR]);
+    } else {
+        LOG_INF("ADC Value (mV): %d", val_mv);
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[ADC_BLINK]);
+    }
+}
+
+static void adc_blink_entry(void *o)
+{
+    // LOG_INF("In ADC blink entry state.");
+    // enable thinsg only in state and disable 
+
+    gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_DISABLE);
+    gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_DISABLE);
+    gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_DISABLE);
+    gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_DISABLE);
+    s_obj.timer_done = 0;
+
+    LOG_INF("ADC reading (mV): %d", s_obj.adc_read_mv);
+    if(s_obj.adc_read_mv > 0 ) {
+        // added 0.2 buffer due to wire resistance and other factors
+        // LOG_INF("!!!!!!!!!!! action led toggle freq = %d\n", s_obj.adc_read_mv);
+        // s_obj.adc_read_mv += 200; // add 200 mV buffer to reading
+        s_obj.last_action_led_toggle_freq  = 1 + ((s_obj.adc_read_mv * (5 - 1)) / 3000) ; // map 0-3000 mV to 1-5 Hz 
+        LOG_INF("Mapped frequency (Hz): %d", s_obj.last_action_led_toggle_freq);
+
+        s_obj.adc_on_time_ms = (1000 / s_obj.last_action_led_toggle_freq) / 10; // 10% duty cycle
+        s_obj.adc_off_time_ms = (1000 / s_obj.last_action_led_toggle_freq) - s_obj.adc_on_time_ms;
+    
+        gpio_pin_set_dt(&iv_pump_led, 1);
+        LOG_INF("Starting LED blink timers: ON time (ms): %d, OFF time (ms): %d", s_obj.adc_on_time_ms, s_obj.adc_off_time_ms);
+        k_timer_start(&on_timer, K_MSEC(s_obj.adc_on_time_ms), K_NO_WAIT);
+        // k_timer_start(&off_timer, K_MSEC(s_obj.adc_off_time_ms), K_NO_WAIT);
+        LOG_INF("Starting duration timer for 5 seconds.");
+        int64_t current_tick = k_uptime_ticks();
+        s_obj.time1_duration_timer = s_obj.time2_duration_timer;
+        s_obj.time2_duration_timer = k_ticks_to_ns_near64(current_tick);
+        // LOG_INF("Duration Timer - Time1: %lld ns, Time2: %lld ns", s_obj.time1_duration_timer, s_obj.time2_duration_timer);
+
+
+        // time1_duration_timer
+        k_timer_start(&duration_timer, K_MSEC(5000), K_NO_WAIT);
+
+        // smf_set_state(SMF_CTX(&s_obj), &machine_states[WAIT]); 
+
+        // can add a k_event_wait() here to wait for the duration timer to expire
+    } else {
+        LOG_ERR("ADC reading out of bounds for blinking.");
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[ERROR]);
+    }
+
+}
+
+static void adc_blink_run(void *o)
+{
+    // LOG_INF("In ADC blink run state.");
+    // blink
+    
+     if(s_obj.timer_done == 1){
+        s_obj.timer_done = 0;
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);  
+        return;
+    }
+
+    /*
+    0V = 1 Hz
+        10% duty cycle = on for 100 ms, off for 900 ms
+    0.75V = 2 Hz
+        10% duty cycle = on for 50 ms, off for 450 ms
+    1.5V = 3 Hz
+        10% duty cycle = on for 33 ms, off for 267 ms
+    2.25V = 4 Hz
+        10% duty cycle = on for 25 ms, off for 225 ms
+    3V = 5 Hz -> 10% 
+        10% duty cycle = on for 20 ms, off for 180 ms
+    */
+}
+
+static void adc_blink_exit(void *o)
+{
+    LOG_INF("In ADC blink exit state.");
+    // clean up things you just run 
+    configure_buttons();
+    gpio_pin_set_dt(&iv_pump_led, 0);
+    // gpio_pin_set_dt(&buzzer_led, 0);
+
+}
+
+// static void wait_run(void *o)
+// {
+//     LOG_INF("In wait run state.");
+//     if(s_obj.timer_done == 1){
+//         s_obj.timer_done = 0;
+//         smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);  
+//         return;
+//     }
+// }
+
 // define states for state machine
 static const struct smf_state machine_states[] = {
     [INIT] = SMF_CREATE_STATE(NULL, init_run, NULL, NULL, NULL),
-    [DEFAULT_SETUP] = SMF_CREATE_STATE(default_entry, default_run, NULL /*default_exit*/, NULL, NULL),
-    [AWAKE] = SMF_CREATE_STATE(awake_entry, awake_run, awake_exit, NULL, NULL),
-    [SLEEP] = SMF_CREATE_STATE(NULL, sleep_run, sleep_exit, NULL, NULL),
+    [IDLE] = SMF_CREATE_STATE(idle_entry, idle_run, NULL, NULL, NULL),
+    [ADC_READ] = SMF_CREATE_STATE(adc_read_entry, adc_read_run, NULL, NULL, NULL),
+    [ADC_BLINK] = SMF_CREATE_STATE(adc_blink_entry, adc_blink_run, adc_blink_exit, NULL, NULL), 
+    // [WAIT] = SMF_CREATE_STATE(NULL, wait_run, NULL, NULL, NULL),
     [ERROR] = SMF_CREATE_STATE(error_entry, error_run, error_exit, NULL, NULL),
 };
 
@@ -433,42 +499,6 @@ void freq_down_button_callback(const struct device *dev, struct gpio_callback *c
     k_event_post(&button_events, FREQ_DOWN_BUTTON_EVENT);
 }
 
-
-
-void increase_action_led_blink_frequency(void) {
-    // increase the blink frequency of the action LEDs by 1 Hz, up to a max of 5 Hz
-    s_obj.last_action_led_toggle_freq += FREQ_UP_INC_HZ;
-    LOG_INF("Increased action LED blink frequency");
-}
-
-void decrease_action_led_blink_frequency(void) {
-    // decrease the blink frequency of the action LEDs by 1 Hz, down to a min of 1 Hz
-    s_obj.last_action_led_toggle_freq -= FREQ_DOWN_INC_HZ;
-    LOG_INF("Decreased action LED blink frequency");
-}
-
-
-void action_timer_expiry_handler(struct k_timer *timer_action) {
-    s_obj.action_led_event = 1;
-    gpio_pin_toggle_dt(&iv_pump_led);
-    int64_t current_tick2 = k_uptime_ticks();
-    iv_pump_led_status.time1 = iv_pump_led_status.time2;
-    iv_pump_led_status.time2 = k_ticks_to_ns_near64(current_tick2);
-    iv_pump_led_status.illuminated = !iv_pump_led_status.illuminated;
-
-    gpio_pin_toggle_dt(&buzzer_led);
-    int64_t current_tick = k_uptime_ticks();
-    buzzer_led_status.time1 = buzzer_led_status.time2;
-    buzzer_led_status.time2 = k_ticks_to_ns_near64(current_tick);
-    buzzer_led_status.illuminated = !buzzer_led_status.illuminated;
-
-    if(s_obj.action_led_event) {
-        s_obj.action_led_event = 0;
-        LOG_INF("Action LEDs toggled time = %lld ns", 2*(iv_pump_led_status.time2 - iv_pump_led_status.time1));
-        LOG_INF("Action LEDs frequency = %d Hz", s_obj.last_action_led_toggle_freq);
-    }
-}
-
 void configure_buttons(void) {
     s_obj.error = gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_EDGE_TO_ACTIVE); 
     if (s_obj.error < 0) {
@@ -490,3 +520,82 @@ void configure_buttons(void) {
         LOG_ERR("Cannot attach callback to sw3.");
     }
 }
+
+void on_timer_interval_expiry_handler(struct k_timer *on_timer){
+    // LOG_INF("ON timer expired. Starting OFF timer.");
+    gpio_pin_set_dt(&iv_pump_led, 0);
+    k_timer_start(&off_timer, K_MSEC(s_obj.adc_off_time_ms), K_NO_WAIT);
+}
+
+void off_timer_interval_expiry_handler(struct k_timer *off_timer){
+    // LOG_INF("OFF timer expired. Starting ON timer.");
+    gpio_pin_set_dt(&iv_pump_led, 1);
+    k_timer_start(&on_timer, K_MSEC(s_obj.adc_on_time_ms), K_NO_WAIT);
+}
+
+void duration_timer_interval_expiry_handler(struct k_timer *duration_timer){
+    // LOG_INF("Duration timer expired. Stopping ON and OFF timers.");
+    s_obj.timer_done = 1;
+    k_timer_stop(&on_timer);
+    k_timer_stop(&off_timer);
+    gpio_pin_set_dt(&iv_pump_led, 0);
+    
+    int64_t current_tick = k_uptime_ticks();
+    s_obj.time1_duration_timer = s_obj.time2_duration_timer;
+    s_obj.time2_duration_timer = k_ticks_to_ns_near64(current_tick);
+
+    int64_t duration_ns = s_obj.time2_duration_timer - s_obj.time1_duration_timer;
+
+    LOG_INF("5 Second Duration Timer time = %lld ns", duration_ns);
+    LOG_INF("5 Second Duration Timer time = %lld s", duration_ns / 1000000000);
+
+
+    smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]); 
+}
+
+
+
+/*
+    if button0 is pressed (previous sleep button): 
+        make a measurement using the AIN0 channel of the ADC
+        Linearly map 0-3.0 V measured on the AIN0 input to an LED1 blink rate of 1-5 Hz 
+            (e.g., 0 V -> 1 Hz; 3.0 V -> 5 Hz) with a duty cycle of 10%
+        LED1 should remaining blinking for 5 seconds after the button has been pressed
+        BUTTON0 should be disabled while the ADC measurement and LED1 blinking
+        LED1 blinking should not occur in the SLEEP state; instead, if blinking happening when entering SLEEP, 
+            it should stop until the next BUTTON0 press (not resume when waking)
+        
+    have timer1 for gpio toggle rate 
+    have timer2 for 5 second duration of blinking (one shot timer)
+        when finished, kills timer1 and turns off LED1
+
+    error when reading -- go to error state
+
+    tunrs on and goes to idle state, press 
+    state for adc read, get value
+        entry = init adc sequence
+        run = aquition
+        exit = check voltage is in bounds, not go to blink if out of bouns and go to error , check valitiy 
+    state for timers blinking with frequency from adc read 
+        entry = enable thinsg only in state and disable 
+        run = blink
+        exit = clean up things you just run 
+        --> dont block for 5 seconds 
+*/
+
+
+ // start timers for blinking
+        // have a timer for the on time and then in the expiry handler, start the off time timer
+        // and vice versa until 5 seconds is up
+        // have another one shot timer for 5 seconds duration that will stop the blinking
+        // when the one shot timer expires, stop the blinking timer and turn off LED1
+        // can use k_timer_start() to start a timer with a specific duration
+        // can use k_timer_stop() to stop a timer
+
+        // put in a thread for 10% duty cycle blinking for 5 seconds
+        // pass informartion related to the thread 
+
+        // can be put in a state that just does the blinking for 5 seconds and then exits to idle state
+
+
+        // k uptime ticks 

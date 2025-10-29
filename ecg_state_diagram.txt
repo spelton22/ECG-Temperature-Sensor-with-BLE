@@ -12,40 +12,34 @@ state INIT {
   init_run: set error LED to OFF
 }
 
-state DEFAULT_SETUP {
-  default_entry: action LED set to default 2 Hz blink rate (out of phase)
-  default_entry: IV LED ON
-  default_entry: Buzzer LED OFF
-  default_entry: start action LED toggle timer
-  default_run: go to awake state
-  default_entry --> default_run
+state IDLE {
+  idle_entry: configure buttons
+  idle_entry : turn off action LEDs
+  idle_entry --> idle_run
+  idle_run: wait for "sleep" button event
+  idle_run: convert raw adc buffer to mV
+
 }
 
-state SLEEP {
-  sleep_run: set timer remaining for action LED
-  sleep_run: wait for sleep or reset button event / button press
-  sleep_exit: activate freq_up_button and freq_down_button 
-
-  sleep_run --> sleep_exit: button press event occured
+state ADC_READ {
+  adc_read_entry: initialize adc sequence
+  adc_read_entry: disable buttons
+  adc_read_entry -> adc_read_run
+  adc_read_run: read the adc sequence / buffer
+  adc_read_run: 
 }
 
-state AWAKE { 
-  awake_entry: IV LED set at last state
-  awake_entry: buzzer LED set to last state
-  awake_entry: start timer for toggle action LED 
-  awake_entry: configure all buttons
-
-  awake_run: wait for any button press event 
-  awake_run: if freq_up_button pressed, increase freq, check threshold, then restart timer with new freq
-  awake_run: if freq_down_button pressed, decrease freq, check threshold, then restart timer with new freq
-
-  awake_exit: stop action LED timer
-  awake_exit: turn off IV & buzzer LED 
-  awake_exit: disable freq_up_button & freq_down_button
-
-  awake_entry --> awake_run
-  awake_run --> awake_exit: button press event occured
-
+state ADC_BLINK {
+  adc_blink_entry: disable buttons
+  adc_blink_entry: map input voltage to blink frequency 
+  adc_blink_entry: calculate blink frequency on and off time 
+  adc_blink_entry: start blink on timer
+  adc_blink_entry: start 5 sec timer 
+  adc_blink_entry --> adc_blink_run
+  adc_blink_run: wait for 5 sec timer to finish
+  adc_blink_run --> adc_blink_exit
+  adc_blink_exit : configure buttons
+  adc_blink_exit: turn off action led
 }
 
 state HEARTBEAT_LED_THREAD {
@@ -53,26 +47,24 @@ state HEARTBEAT_LED_THREAD {
 }
 
 state ERROR {
-  error_entry: disable sleep, freq_up_button, & freq_down_button
-
-  error_run: set timer remaining for action LED
+  error_entry: disable buttons except reset button
+  error_entry: turn on error LED
   error_run: wait for reset button press / event
-
+  error_entry -> error_run
   error_exit: enable all buttons
+  error_exit: turn off error LED
+  error_run -> error_exit: reset button pressed
 }
 
-INIT -r--> DEFAULT_SETUP : Successful Init
-DEFAULT_SETUP -d--> AWAKE : Successful setup
-AWAKE -u--> DEFAULT_SETUP: reset button pressed
-ERROR -u--> DEFAULT_SETUP: reset button pressed
-SLEEP -u--> DEFAULT_SETUP: reset button pressed
-AWAKE --> SLEEP: sleep button pressed
-SLEEP ---> AWAKE: sleep button pressed
-AWAKE --> ERROR: freq <1Hz
-AWAKE --> ERROR: freq >5Hz
+INIT -r--> IDLE : Successful Init
+IDLE -d--> ADC_READ : "sleep" button event
+ADC_READ --> ERROR : error reading buffer
+ADC_READ --> ERROR : error converting to mV
+ADC_READ --> ADC_BLINK : successful read of ADC
+ADC_BLINK --> ERROR: error reading input Voltage
+ADC_BLINK --> IDLE : 5 sec timer finished 
+ERROR --> IDLE : reset button pressed 
 
 INIT --> [*] : batteries dead
-DEFAULT_SETUP --> [*] : batteries dead
-AWAKE --> [*] : batteries dead
-SLEEP --> [*] : batteries dead
+IDLE --> [*] : batteries dead
 @enduml
