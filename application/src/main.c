@@ -17,22 +17,45 @@ LOG_MODULE_REGISTER(main, LOG_LEVEL_DBG);
 #define FREQ_DOWN_INC_HZ 1 
 #define ACTION_BUTTON_MIN_THRESHOLD_HZ 1
 #define ACTION_BUTTON_MAX_THRESHOLD_HZ 5
-#define BUFFER_ARRAY_LEN 50  // number of samples to store in buffer
+#define BUFFER_ARRAY_LEN 400 // 20 samples/cycle × 20 cycles
 
 #define ADC_DT_SPEC_GET_BY_ALIAS(adc_alias)                    \
 {                                                            \
     .dev = DEVICE_DT_GET(DT_PARENT(DT_ALIAS(adc_alias))),      \
     .channel_id = DT_REG_ADDR(DT_ALIAS(adc_alias)),            \
     ADC_CHANNEL_CFG_FROM_DT_NODE(DT_ALIAS(adc_alias))          \
-}                                                            \
+} \
 
 static const struct adc_dt_spec adc_vadc = ADC_DT_SPEC_GET_BY_ALIAS(vadc);
 
+static const struct adc_dt_spec adc_vadc_diff = ADC_DT_SPEC_GET_BY_ALIAS(diffadc);
+
 int16_t buf;
+int16_t diff_adc_buffer[BUFFER_ARRAY_LEN];
 
 struct adc_sequence sequence = {
     .buffer = &buf,
     .buffer_size = sizeof(buf), // bytes
+};
+
+struct adc_sequence_options options = {
+    .extra_samplings = BUFFER_ARRAY_LEN - 1,  // -1 b/c first sample is already in the buffer
+    .interval_us = 5000,  // 5ms between samples (200 Hz sampling)
+    // .callback = NULL,  // called after each sample is collected
+};
+
+struct adc_sequence sequence_diff = {
+    .options = &options,  // add the options to the sequence
+    .buffer = &diff_adc_buffer,  // buf is now a pointer to the first index of an array
+    .buffer_size = sizeof(diff_adc_buffer),  // need to specify the size of the buffer array in bytes
+        // non-global/local array scope
+
+    /*  If the buffer is not global or local in scope, the buffer (array) name will just be a pointer to 
+        the first element of the array!  The buffer_size will need to be calculated as the product of the 
+        size (in bytes) of this first index and the length of the array (number of indices in the array)
+
+    .buffer_size = BUFFER_ARRAY_LEN * sizeof(buf),  // non-global/local array scope
+    */
 };
 
 // declare function prototypes
@@ -136,7 +159,7 @@ void heartbeat_thread(void *a, void *b, void *c) {
 
 static const struct smf_state machine_states[];
 
-enum machine_state { INIT, DEFAULT_SETUP, AWAKE, SLEEP, ERROR, ADC_READ, ADC_BLINK, IDLE };
+enum machine_state { INIT, IDLE, ERROR, ADC_READ, ADC_BLINK, ADC_DIFF_READ, ADC_DIFF_RUN };
 
 struct s_object {
     /* This must be first */
@@ -306,12 +329,17 @@ static void idle_entry(void *o)
 static void idle_run(void *o)
 {
     LOG_INF("In idle run state.");
-    uint32_t event = k_event_wait(&button_events, SLEEP_BUTTON_EVENT , true, K_FOREVER);
+    uint32_t event = k_event_wait(&button_events, SLEEP_BUTTON_EVENT | FREQ_UP_BUTTON_EVENT , true, K_FOREVER);
 
     if(event & SLEEP_BUTTON_EVENT){
         smf_set_state(SMF_CTX(&s_obj), &machine_states[ADC_READ]);
         return;
     }
+    if(event & FREQ_UP_BUTTON_EVENT){
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[ADC_DIFF_READ]);
+        return;
+    }
+
 }
 
 static void adc_read_entry(void *o)
@@ -371,9 +399,6 @@ static void adc_blink_entry(void *o)
 
     LOG_INF("ADC reading (mV): %d", s_obj.adc_read_mv);
     if(s_obj.adc_read_mv > 0 ) {
-        // added 0.2 buffer due to wire resistance and other factors
-        // LOG_INF("!!!!!!!!!!! action led toggle freq = %d\n", s_obj.adc_read_mv);
-        // s_obj.adc_read_mv += 200; // add 200 mV buffer to reading
         s_obj.last_action_led_toggle_freq  = 1 + ((s_obj.adc_read_mv * (5 - 1)) / 3000) ; // map 0-3000 mV to 1-5 Hz 
         LOG_INF("Mapped frequency (Hz): %d", s_obj.last_action_led_toggle_freq);
 
@@ -439,15 +464,50 @@ static void adc_blink_exit(void *o)
 
 }
 
-// static void wait_run(void *o)
-// {
-//     LOG_INF("In wait run state.");
-//     if(s_obj.timer_done == 1){
-//         s_obj.timer_done = 0;
-//         smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);  
-//         return;
-//     }
-// }
+static void adc_diff_entry(void *o)
+{
+    LOG_INF("In ADC diff entry state.");
+
+    // Disable all button interrupts
+    // Initialize the differential ADC sequence
+}
+
+static void adc_diff_run(void *o)
+{
+    LOG_INF("In ADC diff run state.");
+    //Call adc_read() once with the buffered sequence
+    // Check for errors - go to ERROR state if failed
+    // On success - transition to ADC_DIFF_RUN
+
+}
+
+static void adc_diff_exit(void *o)
+{
+    LOG_INF("In ADC diff exit state.");
+    // Re-enable all button interrupts
+    configure_buttons();
+}
+
+static void adc_diff_run_entry(void *o)
+{
+    LOG_INF("In ADC diff run entry state.");
+    // Convert raw ADC values to millivolts
+    // Log the HEX array of samples
+    // Call your calc_cycles() function
+    // Log the number of cycles detected
+    // Return to IDLE
+}
+
+
+static void adc_diff_run_run(void *o)
+{
+    LOG_INF("In ADC diff run run state.");
+}
+
+static void adc_diff_run_exit(void *o)
+{
+    LOG_INF("In ADC diff run exit state.");
+}
 
 // define states for state machine
 static const struct smf_state machine_states[] = {
@@ -455,7 +515,8 @@ static const struct smf_state machine_states[] = {
     [IDLE] = SMF_CREATE_STATE(idle_entry, idle_run, NULL, NULL, NULL),
     [ADC_READ] = SMF_CREATE_STATE(adc_read_entry, adc_read_run, NULL, NULL, NULL),
     [ADC_BLINK] = SMF_CREATE_STATE(adc_blink_entry, adc_blink_run, adc_blink_exit, NULL, NULL), 
-    // [WAIT] = SMF_CREATE_STATE(NULL, wait_run, NULL, NULL, NULL),
+    [ADC_DIFF_READ] = SMF_CREATE_STATE(adc_diff_entry, adc_diff_run, adc_diff_exit, NULL, NULL),
+    [ADC_DIFF_RUN] = SMF_CREATE_STATE(adc_diff_run_entry, adc_diff_run_run, adc_diff_run_exit, NULL, NULL),
     [ERROR] = SMF_CREATE_STATE(error_entry, error_run, error_exit, NULL, NULL),
 };
 
@@ -480,8 +541,6 @@ int main (void){
 void sleep_button_callback(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
 {
     k_event_post(&button_events, SLEEP_BUTTON_EVENT);
-    // sleep_button_event = 1;  // conditional statement in main() can now do something based on the event detection
-                             // we can also use actual system kernel event flags, but this is simpler (for now)
 }
 
 void reset_button_callback(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
@@ -549,53 +608,5 @@ void duration_timer_interval_expiry_handler(struct k_timer *duration_timer){
     LOG_INF("5 Second Duration Timer time = %lld ns", duration_ns);
     LOG_INF("5 Second Duration Timer time = %lld s", duration_ns / 1000000000);
 
-
     smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]); 
 }
-
-
-
-/*
-    if button0 is pressed (previous sleep button): 
-        make a measurement using the AIN0 channel of the ADC
-        Linearly map 0-3.0 V measured on the AIN0 input to an LED1 blink rate of 1-5 Hz 
-            (e.g., 0 V -> 1 Hz; 3.0 V -> 5 Hz) with a duty cycle of 10%
-        LED1 should remaining blinking for 5 seconds after the button has been pressed
-        BUTTON0 should be disabled while the ADC measurement and LED1 blinking
-        LED1 blinking should not occur in the SLEEP state; instead, if blinking happening when entering SLEEP, 
-            it should stop until the next BUTTON0 press (not resume when waking)
-        
-    have timer1 for gpio toggle rate 
-    have timer2 for 5 second duration of blinking (one shot timer)
-        when finished, kills timer1 and turns off LED1
-
-    error when reading -- go to error state
-
-    tunrs on and goes to idle state, press 
-    state for adc read, get value
-        entry = init adc sequence
-        run = aquition
-        exit = check voltage is in bounds, not go to blink if out of bouns and go to error , check valitiy 
-    state for timers blinking with frequency from adc read 
-        entry = enable thinsg only in state and disable 
-        run = blink
-        exit = clean up things you just run 
-        --> dont block for 5 seconds 
-*/
-
-
- // start timers for blinking
-        // have a timer for the on time and then in the expiry handler, start the off time timer
-        // and vice versa until 5 seconds is up
-        // have another one shot timer for 5 seconds duration that will stop the blinking
-        // when the one shot timer expires, stop the blinking timer and turn off LED1
-        // can use k_timer_start() to start a timer with a specific duration
-        // can use k_timer_stop() to stop a timer
-
-        // put in a thread for 10% duty cycle blinking for 5 seconds
-        // pass informartion related to the thread 
-
-        // can be put in a state that just does the blinking for 5 seconds and then exits to idle state
-
-
-        // k uptime ticks 
