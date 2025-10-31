@@ -19,6 +19,8 @@ LOG_MODULE_REGISTER(main, LOG_LEVEL_DBG);
 #define ACTION_BUTTON_MIN_THRESHOLD_HZ 1
 #define ACTION_BUTTON_MAX_THRESHOLD_HZ 5
 #define BUFFER_ARRAY_LEN 400 // 20 samples/cycle × 20 cycles
+#define ADC_ACTION_CONTINUE 1
+#define ADC_ACTION_FINISH 1
 
 #define ADC_DT_SPEC_GET_BY_ALIAS(adc_alias)                    \
 {                                                            \
@@ -27,8 +29,12 @@ LOG_MODULE_REGISTER(main, LOG_LEVEL_DBG);
     ADC_CHANNEL_CFG_FROM_DT_NODE(DT_ALIAS(adc_alias))          \
 } 
 
+// struct k_poll_signal async_signal;
 static const struct adc_dt_spec adc_vadc = ADC_DT_SPEC_GET_BY_ALIAS(vadc);
 static const struct adc_dt_spec adc_vadc_diff = ADC_DT_SPEC_GET_BY_ALIAS(diffadc);
+// void adc_read_async_callback(struct k_poll_signal *signal);
+
+static enum adc_action diff_adc_sequence_callback(const struct device *dev, const struct adc_sequence *sequence, uint16_t sampling_index);
 
 int16_t buf;
 int16_t diff_adc_buffer[BUFFER_ARRAY_LEN];
@@ -41,7 +47,8 @@ struct adc_sequence sequence = {
 struct adc_sequence_options options = {
     .extra_samplings = BUFFER_ARRAY_LEN - 1,  // -1 b/c first sample is already in the buffer
     .interval_us = 5000,  // 5ms between samples (200 Hz sampling)
-    // .callback = NULL,  // called after each sample is collected
+    .callback = diff_adc_sequence_callback,  // called after each sample is collected
+    // .async = &async_signal,
 };
 
 struct adc_sequence sequence_diff = {
@@ -57,6 +64,9 @@ struct adc_sequence sequence_diff = {
     .buffer_size = BUFFER_ARRAY_LEN * sizeof(buf),  // non-global/local array scope
     */
 };
+
+int sample_count = 0;
+int adc_sequence_complete = 0;
 
 // declare function prototypes
 void increase_action_led_blink_frequency(void);
@@ -181,7 +191,7 @@ struct s_object {
 
     int64_t time1_duration_timer;
     int64_t time2_duration_timer;
-
+    int sampling_index ;
 } s_obj;
 
 
@@ -257,6 +267,7 @@ static void init_run(void *o)
         LOG_ERR("Could not setup ADC channel (%d)", s_obj.error);
         return ;
     }
+    // k_poll_signal_init(&async_signal);
     // associate callback with GPIO pin
     configure_buttons();
     // populate CB struct with information about the CB function and pin
@@ -456,7 +467,8 @@ static void adc_diff_run(void *o)
 {
     LOG_INF("In ADC diff run state.");
 
-    int ret = adc_read(adc_vadc_diff.dev, &sequence_diff);
+    // int ret = adc_read(adc_vadc_diff.dev, &sequence_diff);
+    int ret = adc_read_async(adc_vadc_diff.dev, &sequence_diff, NULL);
     if (ret < 0) {
         LOG_ERR("Could not read differential ADC (%d)", ret);
         smf_set_state(SMF_CTX(&s_obj), &machine_states[ERROR]);
@@ -575,3 +587,31 @@ void duration_timer_interval_expiry_handler(struct k_timer *duration_timer){
     LOG_INF("5 Second Duration Timer time = %lld ns", duration_ns);
     LOG_INF("5 Second Duration Timer time = %lld s", duration_ns / 1000000000);
 }
+
+static enum adc_action diff_adc_sequence_callback(const struct device *dev, const struct adc_sequence *sequence, uint16_t sampling_index){
+    // LOG_INF("Asynchronous ADC read complete callback executed.");
+    // s_obj.sampling_index++;
+
+    if(sampling_index == BUFFER_ARRAY_LEN-1){
+        adc_sequence_complete = 1;
+        LOG_INF("All samples collected in callback.");
+        return ADC_ACTION_FINISH;
+    } 
+    return ADC_ACTION_CONTINUE;
+
+    /*
+        ADC_ACTION_CONTINUE: The sequence should be continued normally. 
+        
+        ADC_ACTION_REPEAT: New samples or sample should be read from the ADC and written in the same place as the recent ones.
+
+        ADC_ACTION_FINISH: The sequence should be terminated.
+    */
+}
+
+/*
+    part 4:
+    single samples with kernel based timer
+    -- manually popukating the array with single sample sinsteask of extra samples 
+    take one sampel at a time and put it in the buffer
+    the kernel is very involved 
+*/
