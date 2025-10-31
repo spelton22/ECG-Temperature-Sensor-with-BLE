@@ -19,8 +19,8 @@ LOG_MODULE_REGISTER(main, LOG_LEVEL_DBG);
 #define ACTION_BUTTON_MIN_THRESHOLD_HZ 1
 #define ACTION_BUTTON_MAX_THRESHOLD_HZ 5
 #define BUFFER_ARRAY_LEN 400 // 20 samples/cycle × 20 cycles
-#define ADC_ACTION_CONTINUE 1
-#define ADC_ACTION_FINISH 1
+// #define ADC_ACTION_CONTINUE 1
+// #define ADC_ACTION_FINISH 1
 
 #define ADC_DT_SPEC_GET_BY_ALIAS(adc_alias)                    \
 {                                                            \
@@ -65,8 +65,8 @@ struct adc_sequence sequence_diff = {
     */
 };
 
-int sample_count = 0;
-int adc_sequence_complete = 0;
+// int sample_count = 0;
+// int adc_sequence_complete = 0;
 
 // declare function prototypes
 void increase_action_led_blink_frequency(void);
@@ -83,6 +83,9 @@ K_EVENT_DEFINE(button_events);
 #define FREQ_UP_BUTTON_EVENT BIT(1)
 #define FREQ_DOWN_BUTTON_EVENT BIT(2)
 #define RESET_BUTTON_EVENT BIT(3)
+
+K_EVENT_DEFINE(async_diff_event);
+#define ADC_DIFF_READ_EVENT BIT(0)
 
 //ADC timer
 void on_timer_interval_expiry_handler(struct k_timer *on_timer);
@@ -456,6 +459,7 @@ static void adc_diff_entry(void *o)
     LOG_INF("In ADC diff entry state.");
     LOG_INF("Measuring %s (channel %d)... ", adc_vadc_diff.dev->name, adc_vadc_diff.channel_id);
     (void)adc_sequence_init_dt(&adc_vadc_diff, &sequence_diff);
+    // adc_sequence_complete = 0;
 
     gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_DISABLE);
     gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_DISABLE);
@@ -476,11 +480,27 @@ static void adc_diff_run(void *o)
         LOG_DBG("Differential ADC read successful.");
     }
     LOG_INF("Raw Differential ADC Buffer first value: %d", diff_adc_buffer[0]);
+    // k_msleep(5000);
+    // if(adc_sequence_complete == 1){
+    //     adc_sequence_complete = 0;
+    //     LOG_HEXDUMP_INF(diff_adc_buffer, sizeof(diff_adc_buffer), "Differential ADC Samples:");
+    //     int cycles = calc_cycles(diff_adc_buffer, BUFFER_ARRAY_LEN);
+    //     LOG_INF("Number of cycles detected: %d", cycles);
+    //     smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);
+    // }
 
-    LOG_HEXDUMP_INF(diff_adc_buffer, sizeof(diff_adc_buffer), "Differential ADC Samples:");
-    int cycles = calc_cycles(diff_adc_buffer, BUFFER_ARRAY_LEN);
-    LOG_INF("Number of cycles detected: %d", cycles);
-    smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);
+    // make event and check before printing hex dump
+
+    uint32_t events = k_event_wait(&async_diff_event, ADC_DIFF_READ_EVENT, true, K_FOREVER);
+    if(events & ADC_DIFF_READ_EVENT){
+        LOG_INF("Asynchronous ADC read complete event received.");
+        LOG_HEXDUMP_INF(diff_adc_buffer, sizeof(diff_adc_buffer), "Differential ADC Samples:");
+        int cycles = calc_cycles(diff_adc_buffer, BUFFER_ARRAY_LEN);
+        LOG_INF("Number of cycles detected: %d", cycles);
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);
+
+    }
+
 }
 
 static void adc_diff_exit(void *o)
@@ -505,7 +525,7 @@ int main (void){
 
     while(1) {
         /* State machine terminates if a non-zero value is returned */
-        int events = k_event_wait(&button_events, 0xF, true, K_MSEC(1000));
+        int events = k_event_wait(&button_events, SLEEP_BUTTON_EVENT | FREQ_DOWN_BUTTON_EVENT | FREQ_DOWN_BUTTON_EVENT | RESET_BUTTON_EVENT, true, K_MSEC(1000));
         ret = smf_run_state(SMF_CTX(&s_obj));
 
         if (ret) {
@@ -593,7 +613,8 @@ static enum adc_action diff_adc_sequence_callback(const struct device *dev, cons
     // s_obj.sampling_index++;
 
     if(sampling_index == BUFFER_ARRAY_LEN-1){
-        adc_sequence_complete = 1;
+        // adc_sequence_complete = 1;
+        k_event_post(&async_diff_event, ADC_DIFF_READ_EVENT);
         LOG_INF("All samples collected in callback.");
         return ADC_ACTION_FINISH;
     } 
