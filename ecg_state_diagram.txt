@@ -53,7 +53,18 @@ state ERROR {
   error_entry -> error_run
   error_exit: enable all buttons
   error_exit: turn off error LED
-  error_run -> error_exit: reset button pressed
+  error_run -> error_exit
+}
+
+state ADC_DIFF_READ {
+  adc_diff_entry -> adc_diff_run
+  adc_diff_run -> adc_diff_exit
+  adc_diff_entry: initialize sequence
+  adc_diff_entry: disable buttons
+  adc_diff_run: read buffer
+  adc_diff_run: output hex dump
+  adc_diff_run: calculate cycles
+  adc_diff_exit: configure buttons
 }
 
 INIT -r--> IDLE : Successful Init
@@ -64,6 +75,9 @@ ADC_READ --> ADC_BLINK : successful read of ADC
 ADC_BLINK --> ERROR: error reading input Voltage
 ADC_BLINK --> IDLE : 5 sec timer finished 
 ERROR --> IDLE : reset button pressed 
+IDLE --> ADC_DIFF_READ : freq up button pressed 
+ADC_DIFF_READ --> ERROR : error reading buffer
+ADC_DIFF_READ --> IDLE : done with opertions
 
 INIT --> [*] : batteries dead
 IDLE --> [*] : batteries dead
