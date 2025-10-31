@@ -399,7 +399,7 @@ static void adc_blink_entry(void *o)
     s_obj.timer_done = 0;
 
     LOG_INF("ADC reading (mV): %f", s_obj.adc_read_mv);
-    if(s_obj.adc_read_mv > 0 ) {
+    if(s_obj.adc_read_mv >= 0 ) {
         float freq  = 1.0f + (((float)s_obj.adc_read_mv * 4.0f) / 3000.0f) ; // map 0-3000 mV to 1-5 Hz 
         // float freq = 1.28368f;
         LOG_INF("Mapped frequency (Hz): %f", freq);
