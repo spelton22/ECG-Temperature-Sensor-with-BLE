@@ -475,23 +475,14 @@ static void adc_diff_run(void *o)
     int sample_index = 0;
     while(sample_index < BUFFER_ARRAY_LEN){
         if(event_single & SINGLE_ADC_READ_EVENT){
-            // int16_t single_sample;
-
-            // struct adc_sequence single_sequence = {
-            //     .buffer = &single_sample,
-            //     .buffer_size = sizeof(single_sample),
-            // };
-
             (void)adc_sequence_init_dt(&adc_vadc_diff, &single_sequence);
 
             int ret = adc_read(adc_vadc_diff.dev, &single_sequence);
             if (ret < 0) {
                 LOG_ERR("Could not read single differential ADC sample (%d)", ret);
             } else {
-                // LOG_INF("Single Differential ADC Sample: %d", single_sample);
                 s_obj.single_sample_value = (float)single_sample;
             }
-            // LOG_INF("Single Differential ADC Sample received: %f", s_obj.single_sample_value);
             diff_adc_buffer[sample_index] = s_obj.single_sample_value;
             sample_index++;
         }
@@ -616,7 +607,6 @@ static enum adc_action diff_adc_sequence_callback(const struct device *dev, cons
     // LOG_INF("Asynchronous ADC read complete callback executed.");
 
     if(sampling_index != BUFFER_ARRAY_LEN-1){
-        // adc_sequence_complete = 1;
         k_event_post(&async_diff_event, ADC_DIFF_READ_EVENT);
         LOG_INF("All samples collected in callback.");
         return ADC_ACTION_CONTINUE;
@@ -629,3 +619,5 @@ static enum adc_action diff_adc_sequence_callback(const struct device *dev, cons
 void single_adc_timer_interval_expiry_handler(struct k_timer *single_adc_read){
     k_event_post(&single_adc_read_event, SINGLE_ADC_READ_EVENT);
 }
+
+//checking out merging
