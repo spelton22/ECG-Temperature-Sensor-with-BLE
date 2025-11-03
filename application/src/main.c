@@ -178,15 +178,8 @@ enum machine_state { INIT, IDLE, ERROR, ADC_READ, ADC_BLINK, ADC_DIFF_READ };
 struct s_object {
     /* This must be first */
     struct smf_ctx ctx;
-    int last_action_led_toggle_freq ;
-    int16_t last_action_led_toggle_time ;
-    // int sleep_button_pressed ;
-    int timer_remaining ;
-    int action_led_event ;
     int error;
-    // float adc_read_value ;
     float adc_read_mv ;
-    int return_value ;
 
     float adc_on_time_ms ;
     float adc_off_time_ms ;
@@ -288,12 +281,6 @@ static void init_run(void *o)
 
     k_event_init(&button_events);
 
-    s_obj.last_action_led_toggle_freq = LED_BLINK_FREQ_HZ;
-    s_obj.last_action_led_toggle_time  = 0 ;
-    // s_obj.sleep_button_pressed =0;
-    s_obj.timer_remaining =0;
-    // int heartbeat_led_event ;
-    s_obj.action_led_event =0;
     s_obj.error = 0;
 
     iv_pump_led_status.illuminated = 0;
@@ -415,7 +402,6 @@ static void adc_blink_entry(void *o)
     LOG_INF("ADC reading (mV): %f", s_obj.adc_read_mv);
     if(s_obj.adc_read_mv >= 0 ) {
         float freq  = 1.0f + (((float)s_obj.adc_read_mv * 4.0f) / 3000.0f) ; // map 0-3000 mV to 1-5 Hz 
-        // float freq = 1.28368f;
         LOG_INF("Mapped frequency (Hz): %f", freq);
 
         s_obj.adc_on_time_ms = (1000.0f / freq) / 10.0f; // 10% duty cycle
