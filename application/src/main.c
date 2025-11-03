@@ -561,3 +561,5 @@ void duration_timer_interval_expiry_handler(struct k_timer *duration_timer){
     LOG_INF("5 Second Duration Timer time = %lld ns", duration_ns);
     LOG_INF("5 Second Duration Timer time = %lld s", duration_ns / 1000000000);
 }
+
+// final version of part 1
