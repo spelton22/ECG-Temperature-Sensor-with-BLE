@@ -615,4 +615,4 @@ void single_adc_timer_interval_expiry_handler(struct k_timer *single_adc_read){
     k_event_post(&single_adc_read_event, SINGLE_ADC_READ_EVENT);
 }
 
-//checking out merging
+// final version of part 4 and jupyter notebook
