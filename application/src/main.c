@@ -592,3 +592,5 @@ static enum adc_action diff_adc_sequence_callback(const struct device *dev, cons
     } 
     return ADC_ACTION_CONTINUE;
 }
+
+// final verison of part 3 adc 
