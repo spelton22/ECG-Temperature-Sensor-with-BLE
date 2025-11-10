@@ -510,7 +510,7 @@ static void pwm_steady_entry(void *o){
     gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_DISABLE);
     gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_DISABLE);
 
-    gpio_pin_set_dt(&error_led, 1);
+    // gpio_pin_set_dt(&error_led, 1);
     (void)adc_sequence_init_dt(&adc_vadc, &sequence);
 }
 
@@ -581,11 +581,9 @@ static void pwm_steady_on_run(void *o){
 
 static void pwm_steady_on_exit(void *o) {
     configure_buttons();
-    gpio_pin_set_dt(&error_led, 0);
+    // gpio_pin_set_dt(&error_led, 0);
     int err = pwm_set_pulse_dt(&pwm1, 0);
 }
-
-
 
 // define states for state machine
 static const struct smf_state machine_states[] = {

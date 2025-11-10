@@ -72,7 +72,7 @@ state PWM_STEADY {
   pwm_steady_entry : disable buttons
   pwm_steady_entry --> pwm_steady_run 
   pwm_steady_run : read the input voltage
-  pwm_steady_run : map buffer reading to mV
+  pwm_steady_run : convert buffer reading to mV
 }
 
 state PWM_STEADY_LED {
@@ -101,7 +101,8 @@ ADC_DIFF_READ --> IDLE : done with opertions
 IDLE --> PWM_STEADY : "freq down" button pressed
 PWM_STEADY --> PWM_STEADY_LED : sucessful read of input voltage 
 PWM_STEADY_LED --> IDLE : 5 sec timer ended
-PWM_STEADY --> ERROR : error setting PWM 
+PWM_STEADY --> ERROR : error reading buffer or converting to mV
+PWM_STEADY_LED --> ERROR : error setting PWM 
 
 INIT --> [*] : batteries dead
 IDLE --> [*] : batteries dead
