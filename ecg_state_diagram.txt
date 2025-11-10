@@ -67,6 +67,25 @@ state ADC_DIFF_READ {
   adc_diff_exit: configure buttons
 }
 
+state PWM_STEADY {
+  pwm_steady_entry : initialize ADC sequence 
+  pwm_steady_entry : disable buttons
+  pwm_steady_entry --> pwm_steady_run 
+  pwm_steady_run : read the input voltage
+  pwm_steady_run : map buffer reading to mV
+}
+
+state PWM_STEADY_LED {
+  pwm_steady_on_entry : map input voltage to period
+  pwm_steady_on_entry : set PWM 
+  pwm_steady_on_entry : start timer 
+  pwm_steady_on_entry --> pwm_steady_on_run
+  pwm_steady_on_run : wait for 5 sec timer to finish
+  pwm_steady_on_exit : configure buttons 
+  pwm_steady_on_exit : set duty cycle to 0%
+  pwm_steady_on_run --> pwm_steady_on_exit
+}
+
 INIT -r--> IDLE : Successful Init
 IDLE -d--> ADC_READ : "sleep" button event
 ADC_READ --> ERROR : error reading buffer
@@ -75,9 +94,14 @@ ADC_READ --> ADC_BLINK : successful read of ADC
 ADC_BLINK --> ERROR: error reading input Voltage
 ADC_BLINK --> IDLE : 5 sec timer finished 
 ERROR --> IDLE : reset button pressed 
-IDLE --> ADC_DIFF_READ : freq up button pressed 
+IDLE --> ADC_DIFF_READ : "freq up" button pressed 
 ADC_DIFF_READ --> ERROR : error reading buffer
 ADC_DIFF_READ --> IDLE : done with opertions
+
+IDLE --> PWM_STEADY : "freq down" button pressed
+PWM_STEADY --> PWM_STEADY_LED : sucessful read of input voltage 
+PWM_STEADY_LED --> IDLE : 5 sec timer ended
+PWM_STEADY --> ERROR : error setting PWM 
 
 INIT --> [*] : batteries dead
 IDLE --> [*] : batteries dead
