@@ -14,10 +14,53 @@
                 frequpbutton = &button1;
                 freqdownbutton = &button2;
                 resetbutton = &button3;
+
                 vadc = &vadc;
                 diffadc = &diffadc;
+
+                pwm1 = &pwmch1;
+                pwm2 = &pwmch2;
+        };
+        pwm {
+                compatible = "pwm-leds";
+                pwmch1: pwm_1 {
+                        pwms = < &pwm0 0 PWM_USEC(500) PWM_POLARITY_INVERTED>;  // 0 - channel
+                        label = "PWM_CH1";
+                };
+                pwmch2: pwm_2 {
+                        pwms = < &pwm0 1 PWM_USEC(500) PWM_POLARITY_NORMAL>; // 1 - channel
+                        label = "PWM_CH2";
+                };
         };
 };
+
+&pwm0 {
+    compatible = "nordic,nrf-pwm";
+    reg = <0x4001c000 0x1000>;
+    interrupts = <28 NRF_DEFAULT_IRQ_PRIORITY>;
+    status = "okay";
+    #pwm-cells = <3>;
+    pinctrl-0 = <&pwm0_default>;
+    pinctrl-1 = <&pwm0_sleep>;
+    pinctrl-names = "default", "sleep";
+};
+
+&pinctrl {
+    compatible = "nordic,nrf-pinctrl";
+    status = "okay";
+    pwm0_default: pwm0_default {
+        group1 {
+            psels = <NRF_PSEL(PWM_OUT0, 0, 15)>; // led2
+            nordic,invert;
+        };
+    };
+    pwm0_sleep: pwm0_sleep {
+        group1 {
+            psels = <NRF_PSEL(PWM_OUT0, 0, 15)>; // led2
+            low-power-enable;
+        };
+    };
+}; 
     // This is modifying the existing ADC node in the DT
 &adc {
         #address-cells = <1>;
