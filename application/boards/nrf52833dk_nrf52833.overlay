@@ -28,7 +28,7 @@
                         label = "PWM_CH1";
                 };
                 pwmch2: pwm_2 {
-                        pwms = < &pwm0 1 PWM_USEC(500) PWM_POLARITY_NORMAL>; // 1 - channel
+                        pwms = < &pwm1 1 PWM_USEC(500) PWM_POLARITY_NORMAL>; // 1 - channel
                         label = "PWM_CH2";
                 };
         };
@@ -36,12 +36,23 @@
 
 &pwm0 {
     compatible = "nordic,nrf-pwm";
-    reg = <0x4001c000 0x1000>;
+    reg = <0x4001c000 0x1000>;  // PWM0 address
     interrupts = <28 NRF_DEFAULT_IRQ_PRIORITY>;
     status = "okay";
     #pwm-cells = <3>;
     pinctrl-0 = <&pwm0_default>;
     pinctrl-1 = <&pwm0_sleep>;
+    pinctrl-names = "default", "sleep";
+};
+
+&pwm1 {
+    compatible = "nordic,nrf-pwm";
+    reg = <0x40021000 0x1000>;  // ✓ PWM1 address (different!)
+    interrupts = <29 NRF_DEFAULT_IRQ_PRIORITY>;  // ✓ Different interrupt
+    status = "okay";
+    #pwm-cells = <3>;
+    pinctrl-0 = <&pwm1_default>;  // ✓ Fixed the typo
+    pinctrl-1 = <&pwm1_sleep>;    // ✓ Fixed the typo
     pinctrl-names = "default", "sleep";
 };
 
@@ -57,6 +68,18 @@
     pwm0_sleep: pwm0_sleep {
         group1 {
             psels = <NRF_PSEL(PWM_OUT0, 0, 15)>; // led2
+            low-power-enable;
+        };
+    };
+    pwm1_default: pwm1_default {
+        group1 {
+            psels = <NRF_PSEL(PWM_OUT0, 0, 14)>; // LED2 - buzzer
+            nordic,invert;
+        };
+    };
+    pwm1_sleep: pwm1_sleep {
+        group1 {
+            psels = <NRF_PSEL(PWM_OUT0, 0, 14)>; // LED2 - buzzer
             low-power-enable;
         };
     };

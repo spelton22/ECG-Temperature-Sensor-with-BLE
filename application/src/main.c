@@ -169,7 +169,7 @@ void heartbeat_thread(void *a, void *b, void *c) {
 
 static const struct smf_state machine_states[];
 
-enum machine_state { INIT, IDLE, ERROR, ADC_READ, ADC_BLINK, ADC_DIFF_READ, PWM_STEADY, PWM_STEADY_LED};
+enum machine_state { INIT, IDLE, ERROR, ADC_READ, ADC_BLINK, ADC_DIFF_READ, PWM_STEADY, PWM_STEADY_LED, PWM_SIN_READ};
 
 struct s_object {
     /* This must be first */
@@ -192,6 +192,8 @@ struct s_object {
     int64_t time2_duration_timer;
     int sampling_index ;
 } s_obj;
+
+// s_obj.error = 0;
 
 
 static void init_run(void *o)
@@ -360,7 +362,7 @@ static void idle_run(void *o)
         return;
     }
     if(event & FREQ_UP_BUTTON_EVENT){
-        smf_set_state(SMF_CTX(&s_obj), &machine_states[ADC_DIFF_READ]);
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[PWM_SIN_READ]); // previously ADC_DIFF_READ
         return;
     }
     if(event & FREQ_DOWN_BUTTON_EVENT){
@@ -585,6 +587,43 @@ static void pwm_steady_on_exit(void *o) {
     int err = pwm_set_pulse_dt(&pwm1, 0);
 }
 
+static void pwm_sin_read_entry(void *o) {
+    s_obj.error = 0;
+    LOG_INF("Measuring %s (channel %d)... ", adc_vadc_diff.dev->name, adc_vadc_diff.channel_id);
+    (void)adc_sequence_init_dt(&adc_vadc_diff, &sequence_diff);
+
+    gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_DISABLE);
+    gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_DISABLE);
+    gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_DISABLE);
+    gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_DISABLE);
+}
+
+static void pwm_sin_read_run(void *o) {
+    int ret = adc_read_async(adc_vadc_diff.dev, &sequence_diff, NULL);
+    if (ret < 0) {
+        LOG_ERR("Could not read differential ADC (%d)", ret);
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[ERROR]);
+    } else {
+        LOG_DBG("Differential ADC read successful.");
+    }
+    LOG_INF("Raw Differential ADC Buffer first value: %d", diff_adc_buffer[0]);
+
+    uint32_t events = k_event_wait(&async_diff_event, ADC_DIFF_READ_EVENT, true, K_FOREVER);
+    if(events & ADC_DIFF_READ_EVENT){
+        LOG_INF("Asynchronous ADC read complete event received.");
+        
+        if(s_obj.error == 1){
+            smf_set_state(SMF_CTX(&s_obj), &machine_states[ERROR]);
+        } else {
+            smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);
+        }
+    }
+}
+
+static void pwm_sin_read_exit(void *o) {
+    configure_buttons();
+}
+
 // define states for state machine
 static const struct smf_state machine_states[] = {
     [INIT] = SMF_CREATE_STATE(NULL, init_run, NULL, NULL, NULL),
@@ -595,6 +634,7 @@ static const struct smf_state machine_states[] = {
     [ERROR] = SMF_CREATE_STATE(error_entry, error_run, error_exit, NULL, NULL),
     [PWM_STEADY] = SMF_CREATE_STATE(pwm_steady_entry, pwm_steady_read_run, NULL, NULL, NULL),
     [PWM_STEADY_LED] = SMF_CREATE_STATE(pwm_steady_on_entry, pwm_steady_on_run, pwm_steady_on_exit, NULL, NULL),
+    [PWM_SIN_READ] = SMF_CREATE_STATE(pwm_sin_read_entry, pwm_sin_read_run, pwm_sin_read_exit, NULL, NULL), 
 };
 
 int main (void){
@@ -693,5 +733,37 @@ static enum adc_action diff_adc_sequence_callback(const struct device *dev, cons
         LOG_INF("All samples collected in callback.");
         return ADC_ACTION_FINISH;
     } 
+
+    // diff_adc_buffer[sampling_index]
+    int32_t val_mv = diff_adc_buffer[sampling_index];
+
+    int ret = adc_raw_to_millivolts_dt(&adc_vadc_diff.dev, &val_mv); // remember that the vadc struct containts all the DT parameters
+    s_obj.adc_read_mv = (float)val_mv;  
+    LOG_INF("ADC reading (mV): %f", s_obj.adc_read_mv);
+    if( ret < 0){
+        s_obj.error = 1;
+    }
+
+    if (s_obj.adc_read_mv < -1000.0f) {
+        s_obj.adc_read_mv = -1000.0f;  // Saturate to minimum
+        LOG_WRN("ADC value below -1000mV, clamping to -1000mV");
+    }
+    if (s_obj.adc_read_mv > 1000.0f) {
+        s_obj.adc_read_mv = 1000.0f;   // Saturate to maximum
+        LOG_WRN("ADC value above +1000mV, clamping to +1000mV");
+    }
+
+    // -1000 --> 1000 , 0 -> 20000 
+        // can increase acquition time or take avwerage of a few samples 
+    float period = (s_obj.adc_read_mv + 1000.0f) / 2000.0f;
+
+    LOG_INF("Mapped period: %f", period);
+    int err = pwm_set_pulse_dt(&pwm2, pwm2.period*period);
+    LOG_INF("full period = %d", pwm1.period);
+    LOG_INF("period of pwm = %f\n", pwm2.period*period);
+
+    if (err) {
+        s_obj.error = 1;
+    }
     return ADC_ACTION_CONTINUE;
 }
