@@ -746,7 +746,7 @@ void duration_timer_interval_expiry_handler(struct k_timer *duration_timer){
 
 void pwm_update_work_handler(struct k_work *work) {
     // Now we're in thread context - safe to call PWM functions
-    LOG_INF("in work queue");
+    // LOG_INF("in work queue");
     // int err = pwm_set_pulse_dt(&pwm2, s_obj.pwm_pulse_width);
     // // LOG_INF("period of pwm = %u\n", s_obj.pwm_pulse_width);
     // if (err) {
@@ -776,7 +776,9 @@ void pwm_update_work_handler(struct k_work *work) {
 
     s_obj.pwm_pulse_width = (uint32_t)(pwm2.period * period);
 
+    // LOG_INF("before pwm set");
     int err = pwm_set_pulse_dt(&pwm2, pwm2.period*period);
+    // LOG_INF("after pwm set");
     // LOG_INF("Mapped pwm: %f", pwm2.period*period);
 
     if (err) {
