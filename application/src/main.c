@@ -194,7 +194,8 @@ struct s_object {
     int64_t time1_duration_timer;
     int64_t time2_duration_timer;
     int sampling_index ;
-    float pwm_pulse_width
+    uint32_t pwm_pulse_width;
+    uint16_t samp_index;
 } s_obj;
 
 // s_obj.error = 0;
@@ -746,12 +747,45 @@ void duration_timer_interval_expiry_handler(struct k_timer *duration_timer){
 void pwm_update_work_handler(struct k_work *work) {
     // Now we're in thread context - safe to call PWM functions
     LOG_INF("in work queue");
-    int err = pwm_set_pulse_dt(&pwm2, s_obj.pwm_pulse_width);
-    LOG_INF("period of pwm = %f\n", s_obj.pwm_pulse_width);
-    if (err) {
-        LOG_ERR("PWM set pulse failed: %d", err);
+    // int err = pwm_set_pulse_dt(&pwm2, s_obj.pwm_pulse_width);
+    // // LOG_INF("period of pwm = %u\n", s_obj.pwm_pulse_width);
+    // if (err) {
+    //     LOG_ERR("PWM set pulse failed: %d", err);
+    //     s_obj.error = 1;
+    // }
+
+    int32_t val_mv = diff_adc_buffer[s_obj.samp_index];
+
+    int ret = adc_raw_to_millivolts_dt(&adc_vadc_diff, &val_mv); // remember that the vadc struct containts all the DT parameters
+    
+    if( ret < 0){
+        // LOG_ERR("ADC conversion failed");
         s_obj.error = 1;
     }
+
+    s_obj.adc_read_mv = (float)val_mv;  
+    // LOG_INF("ADC reading (mV): %f", s_obj.adc_read_mv);
+
+    // -1000 --> 1000 , 0 -> 20000 
+        // can increase acquition time or take average of a few samples 
+    float period = (s_obj.adc_read_mv + 1000.0f) / 2000.0f;
+    // LOG_INF("Mapped period: %f", period);
+    if(period > 1.0f) {
+        period = 1.0f;
+    }
+
+    s_obj.pwm_pulse_width = (uint32_t)(pwm2.period * period);
+
+    int err = pwm_set_pulse_dt(&pwm2, pwm2.period*period);
+    // LOG_INF("Mapped pwm: %f", pwm2.period*period);
+
+    if (err) {
+        LOG_ERR("PWM set failed");
+        s_obj.error = 1;
+    }
+
+    // LOG_INF("full period = %d", pwm1.period);
+    // LOG_INF("period of pwm = %f\n", pwm2.period*period);
 }
 
 static enum adc_action diff_adc_sequence_callback(const struct device *dev, const struct adc_sequence *sequence, uint16_t sampling_index)
@@ -764,49 +798,9 @@ static enum adc_action diff_adc_sequence_callback(const struct device *dev, cons
 
         return ADC_ACTION_FINISH;
     } 
-
-    // diff_adc_buffer[sampling_index]
-    int32_t val_mv = diff_adc_buffer[sampling_index];
-
-    int ret = adc_raw_to_millivolts_dt(&adc_vadc_diff, &val_mv); // remember that the vadc struct containts all the DT parameters
-    
-    if( ret < 0){
-        // LOG_ERR("ADC conversion failed");
-        s_obj.error = 1;
-        return ADC_ACTION_CONTINUE;
-    }
-
-    s_obj.adc_read_mv = (float)val_mv;  
-    LOG_INF("ADC reading (mV): %f", s_obj.adc_read_mv);
-
-    // if (s_obj.adc_read_mv < -1000.0f) {
-    //     s_obj.adc_read_mv = -1000.0f;  // Saturate to minimum
-    //     // LOG_WRN("ADC value below -1000mV, clamping to -1000mV");
-    // }
-    // if (s_obj.adc_read_mv > 1000.0f) {
-    //     s_obj.adc_read_mv = 1000.0f;   // Saturate to maximum
-    //     // LOG_WRN("ADC value above +1000mV, clamping to +1000mV");
-    // }
-
-    // -1000 --> 1000 , 0 -> 20000 
-        // can increase acquition time or take average of a few samples 
-    float period = (s_obj.adc_read_mv + 1000.0f) / 2000.0f;
-    LOG_INF("Mapped period: %f", period);
-
-    s_obj.pwm_pulse_width = (pwm2.period * period);
+    s_obj.samp_index = sampling_index;
 
     k_work_submit(&pwm_update_work);
-
-    // int err = pwm_set_pulse_dt(&pwm2, pwm2.period*period);
-    // LOG_INF("Mapped pwm: %f", pwm2.period*period);
-
-    // if (err) {
-    //     LOG_ERR("PWM set failed");
-    //     s_obj.error = 1;
-    // }
-
-    // LOG_INF("full period = %d", pwm1.period);
-    // LOG_INF("period of pwm = %f\n", pwm2.period*period);
 
     return ADC_ACTION_CONTINUE;
 }
