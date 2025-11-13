@@ -354,8 +354,11 @@ static void idle_entry(void *o)
     LOG_INF("In idle entry state.");
     configure_buttons();
     gpio_pin_set_dt(&iv_pump_led, 0);
+    LOG_INF("set gpio iv pump");
     gpio_pin_set_dt(&buzzer_led, 0);
+    LOG_INF("set gpio buzzer");
     gpio_pin_set_dt(&error_led, 0);
+    LOG_INF("set gpio error");
 }
 
 static void idle_run(void *o)
@@ -431,16 +434,16 @@ static void adc_blink_entry(void *o)
 
     s_obj.timer_done = 0;
 
-    LOG_INF("ADC reading (mV): %f", s_obj.adc_read_mv);
+    LOG_INF("ADC reading (mV): %f", (double)s_obj.adc_read_mv);
     if(s_obj.adc_read_mv >= 0 ) {
         float freq  = 1.0f + (((float)s_obj.adc_read_mv * 4.0f) / 3000.0f) ; // map 0-3000 mV to 1-5 Hz 
-        LOG_INF("Mapped frequency (Hz): %f", freq);
+        LOG_INF("Mapped frequency (Hz): %f", (double)freq);
 
         s_obj.adc_on_time_ms = (1000.0f / freq) / 10.0f; // 10% duty cycle
         s_obj.adc_off_time_ms = (1000.0f / freq) - s_obj.adc_on_time_ms;
     
         gpio_pin_set_dt(&iv_pump_led, 1);
-        LOG_INF("Starting LED blink timers: ON time (ms): %f, OFF time (ms): %f", s_obj.adc_on_time_ms, s_obj.adc_off_time_ms);
+        LOG_INF("Starting LED blink timers: ON time (ms): %f, OFF time (ms): %f", (double)s_obj.adc_on_time_ms, (double)s_obj.adc_off_time_ms);
         k_timer_start(&on_timer, K_MSEC(s_obj.adc_on_time_ms), K_NO_WAIT);
         LOG_INF("Starting duration timer for 5 seconds.");
         int64_t current_tick = k_uptime_ticks();
@@ -556,16 +559,16 @@ static void pwm_steady_on_entry(void *o){
 
     s_obj.timer_done = 0;
 
-    LOG_INF("ADC reading (mV): %f", s_obj.adc_read_mv);
+    LOG_INF("ADC reading (mV): %f", (double)s_obj.adc_read_mv);
     if(s_obj.adc_read_mv >= 0 ) {
         float period = (float)s_obj.adc_read_mv / 3000.0f ;
-        LOG_INF("Mapped period: %f", period);
+        LOG_INF("Mapped period: %f", (double)period);
 
         int err;
         // period = 1.0f/100.0f;
         err = pwm_set_pulse_dt(&pwm1, pwm1.period*period);
         LOG_INF("full period = %d", pwm1.period);
-        LOG_INF("period of pwm = %f\n", pwm1.period*period);
+        LOG_INF("period of pwm = %f\n", (double)(pwm1.period*period));
 
         if (err) {
             LOG_ERR("Could not set pwm1 driver.");
@@ -597,12 +600,14 @@ static void pwm_steady_on_exit(void *o) {
     LOG_INF("in pwm steady on exit state");
     configure_buttons();
     // gpio_pin_set_dt(&error_led, 0);
-    int err = pwm_set_pulse_dt(&pwm1, 0);
+    //int err = 
+    pwm_set_pulse_dt(&pwm1, 0);
 }
 
 static void pwm_sin_read_entry(void *o) {
     LOG_INF("in pwm sin read entry state");
     s_obj.error = 0;
+    s_obj.samp_index = 0;
     s_obj.pwm_pulse_width = 0;
     LOG_INF("Measuring %s (channel %d)... ", adc_vadc_diff.dev->name, adc_vadc_diff.channel_id);
     (void)adc_sequence_init_dt(&adc_vadc_diff, &sequence_diff);
@@ -661,7 +666,7 @@ int main (void){
 
     while(1) {
         /* State machine terminates if a non-zero value is returned */
-        int events = k_event_wait(&button_events, SLEEP_BUTTON_EVENT | FREQ_DOWN_BUTTON_EVENT | FREQ_DOWN_BUTTON_EVENT | RESET_BUTTON_EVENT, true, K_MSEC(1000));
+        // int events = k_event_wait(&button_events, SLEEP_BUTTON_EVENT | FREQ_DOWN_BUTTON_EVENT | FREQ_DOWN_BUTTON_EVENT | RESET_BUTTON_EVENT, true, K_MSEC(1000));
         ret = smf_run_state(SMF_CTX(&s_obj));
 
         if (ret) {
@@ -713,6 +718,8 @@ void configure_buttons(void) {
     if (s_obj.error < 0) {
         LOG_ERR("Cannot attach callback to sw3.");
     }
+    
+    LOG_INF("finished configuring buttons!!");
 }
 
 void on_timer_interval_expiry_handler(struct k_timer *on_timer){
@@ -768,22 +775,39 @@ void pwm_update_work_handler(struct k_work *work) {
 
     // -1000 --> 1000 , 0 -> 20000 
         // can increase acquition time or take average of a few samples 
-    float period = (s_obj.adc_read_mv + 1000.0f) / 2000.0f;
-    // LOG_INF("Mapped period: %f", period);
+    float period = (val_mv + 1000.0) / 2000.0f;
+    LOG_INF("Mapped period: %f", (double)period);
     if(period > 1.0f) {
         period = 1.0f;
     }
+    if(period < 0.0f){
+        period = 0.0f;
+    }
 
-    s_obj.pwm_pulse_width = (uint32_t)(pwm2.period * period);
+    // s_obj.pwm_pulse_width = (uint32_t)(pwm2.period * period);
 
     // LOG_INF("before pwm set");
-    int err = pwm_set_pulse_dt(&pwm2, pwm2.period*period);
+    int err = pwm_set_pulse_dt(&pwm2, pwm2.period* period/*/(100/period)*/);
     // LOG_INF("after pwm set");
-    // LOG_INF("Mapped pwm: %f", pwm2.period*period);
+    // LOG_INF("Mapped pwm: %f", (double)(pwm2.period/(100/period)));
 
     if (err) {
         LOG_ERR("PWM set failed");
-        s_obj.error = 1;
+        // s_obj.error = 1;
+    }
+    
+    k_msleep(1);
+    
+    s_obj.samp_index++;
+    // LOG_INF("index=%d\n", s_obj.samp_index);
+    if (s_obj.samp_index == BUFFER_ARRAY_LEN - 1) {
+        s_obj.samp_index = 0;
+        
+        // /* SET PWM PULSE */
+        // err = pwm_set_pulse_dt(&pwm2, 0);
+        // if (err) {
+        //     LOG_ERR("Could not set pwm1 driver.");
+        // }
     }
 
     // LOG_INF("full period = %d", pwm1.period);
@@ -796,11 +820,11 @@ static enum adc_action diff_adc_sequence_callback(const struct device *dev, cons
     if(sampling_index == BUFFER_ARRAY_LEN-1){
         k_event_post(&async_diff_event, ADC_DIFF_READ_EVENT);
         // LOG_INF("All samples collected in callback.");
-        pwm_set_pulse_dt(&pwm2, 0); 
+        // pwm_set_pulse_dt(&pwm2, 0); 
 
         return ADC_ACTION_FINISH;
     } 
-    s_obj.samp_index = sampling_index;
+    // s_obj.samp_index = sampling_index;
 
     k_work_submit(&pwm_update_work);
 
