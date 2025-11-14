@@ -599,8 +599,6 @@ static void pwm_steady_on_run(void *o){
 static void pwm_steady_on_exit(void *o) {
     LOG_INF("in pwm steady on exit state");
     configure_buttons();
-    // gpio_pin_set_dt(&error_led, 0);
-    //int err = 
     pwm_set_pulse_dt(&pwm1, 0);
 }
 
@@ -752,26 +750,15 @@ void duration_timer_interval_expiry_handler(struct k_timer *duration_timer){
 }
 
 void pwm_update_work_handler(struct k_work *work) {
-    // Now we're in thread context - safe to call PWM functions
-    // LOG_INF("in work queue");
-    // int err = pwm_set_pulse_dt(&pwm2, s_obj.pwm_pulse_width);
-    // // LOG_INF("period of pwm = %u\n", s_obj.pwm_pulse_width);
-    // if (err) {
-    //     LOG_ERR("PWM set pulse failed: %d", err);
-    //     s_obj.error = 1;
-    // }
-
     int32_t val_mv = diff_adc_buffer[s_obj.samp_index];
 
     int ret = adc_raw_to_millivolts_dt(&adc_vadc_diff, &val_mv); // remember that the vadc struct containts all the DT parameters
     
     if( ret < 0){
-        // LOG_ERR("ADC conversion failed");
         s_obj.error = 1;
     }
 
     s_obj.adc_read_mv = (float)val_mv;  
-    // LOG_INF("ADC reading (mV): %f", s_obj.adc_read_mv);
 
     // -1000 --> 1000 , 0 -> 20000 
         // can increase acquition time or take average of a few samples 
@@ -784,16 +771,10 @@ void pwm_update_work_handler(struct k_work *work) {
         period = 0.0f;
     }
 
-    // s_obj.pwm_pulse_width = (uint32_t)(pwm2.period * period);
-
-    // LOG_INF("before pwm set");
-    int err = pwm_set_pulse_dt(&pwm2, pwm2.period* period/*/(100/period)*/);
-    // LOG_INF("after pwm set");
-    // LOG_INF("Mapped pwm: %f", (double)(pwm2.period/(100/period)));
+    int err = pwm_set_pulse_dt(&pwm2, pwm2.period* period);
 
     if (err) {
         LOG_ERR("PWM set failed");
-        // s_obj.error = 1;
     }
     
     k_msleep(1);
@@ -802,30 +783,15 @@ void pwm_update_work_handler(struct k_work *work) {
     // LOG_INF("index=%d\n", s_obj.samp_index);
     if (s_obj.samp_index == BUFFER_ARRAY_LEN - 1) {
         s_obj.samp_index = 0;
-        
-        // /* SET PWM PULSE */
-        // err = pwm_set_pulse_dt(&pwm2, 0);
-        // if (err) {
-        //     LOG_ERR("Could not set pwm1 driver.");
-        // }
     }
-
-    // LOG_INF("full period = %d", pwm1.period);
-    // LOG_INF("period of pwm = %f\n", pwm2.period*period);
 }
 
 static enum adc_action diff_adc_sequence_callback(const struct device *dev, const struct adc_sequence *sequence, uint16_t sampling_index)
 {
-    // LOG_INF("in ");
     if(sampling_index == BUFFER_ARRAY_LEN-1){
         k_event_post(&async_diff_event, ADC_DIFF_READ_EVENT);
-        // LOG_INF("All samples collected in callback.");
-        // pwm_set_pulse_dt(&pwm2, 0); 
-
         return ADC_ACTION_FINISH;
     } 
-    // s_obj.samp_index = sampling_index;
-
     k_work_submit(&pwm_update_work);
 
     return ADC_ACTION_CONTINUE;
