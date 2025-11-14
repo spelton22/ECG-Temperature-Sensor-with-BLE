@@ -72,6 +72,9 @@ void configure_buttons(void);
 void read_adc(void);
 int calc_cycles(int16_t *buffer, int buffer_size);
 
+void pwm_update_work_handler(struct k_work *work);
+K_WORK_DEFINE(pwm_update_work, pwm_update_work_handler);
+
 uint8_t button_events_bit_array = 0x0;
 
 K_EVENT_DEFINE(button_events);
@@ -169,7 +172,7 @@ void heartbeat_thread(void *a, void *b, void *c) {
 
 static const struct smf_state machine_states[];
 
-enum machine_state { INIT, IDLE, ERROR, ADC_READ, ADC_BLINK, ADC_DIFF_READ, PWM_STEADY, PWM_STEADY_LED};
+enum machine_state { INIT, IDLE, ERROR, ADC_READ, ADC_BLINK, ADC_DIFF_READ, PWM_STEADY, PWM_STEADY_LED, PWM_SIN_READ};
 
 struct s_object {
     /* This must be first */
@@ -191,7 +194,11 @@ struct s_object {
     int64_t time1_duration_timer;
     int64_t time2_duration_timer;
     int sampling_index ;
+    uint32_t pwm_pulse_width;
+    uint16_t samp_index;
 } s_obj;
+
+// s_obj.error = 0;
 
 
 static void init_run(void *o)
@@ -347,7 +354,11 @@ static void idle_entry(void *o)
     LOG_INF("In idle entry state.");
     configure_buttons();
     gpio_pin_set_dt(&iv_pump_led, 0);
+    LOG_INF("set gpio iv pump");
     gpio_pin_set_dt(&buzzer_led, 0);
+    LOG_INF("set gpio buzzer");
+    gpio_pin_set_dt(&error_led, 0);
+    LOG_INF("set gpio error");
 }
 
 static void idle_run(void *o)
@@ -356,14 +367,17 @@ static void idle_run(void *o)
     uint32_t event = k_event_wait(&button_events, SLEEP_BUTTON_EVENT | FREQ_UP_BUTTON_EVENT | FREQ_DOWN_BUTTON_EVENT, true, K_FOREVER);
 
     if(event & SLEEP_BUTTON_EVENT){
+        LOG_INF("SLEEP BUTTON PRESSED");
         smf_set_state(SMF_CTX(&s_obj), &machine_states[ADC_READ]);
         return;
     }
     if(event & FREQ_UP_BUTTON_EVENT){
-        smf_set_state(SMF_CTX(&s_obj), &machine_states[ADC_DIFF_READ]);
+        LOG_INF("FREQ UP BUTTON PRESSED");
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[PWM_SIN_READ]); // previously ADC_DIFF_READ
         return;
     }
     if(event & FREQ_DOWN_BUTTON_EVENT){
+        LOG_INF("FREQ DOWN BUTTON PRESSED");
         smf_set_state(SMF_CTX(&s_obj), &machine_states[PWM_STEADY]);
         return;
     }
@@ -420,16 +434,16 @@ static void adc_blink_entry(void *o)
 
     s_obj.timer_done = 0;
 
-    LOG_INF("ADC reading (mV): %f", s_obj.adc_read_mv);
+    LOG_INF("ADC reading (mV): %f", (double)s_obj.adc_read_mv);
     if(s_obj.adc_read_mv >= 0 ) {
         float freq  = 1.0f + (((float)s_obj.adc_read_mv * 4.0f) / 3000.0f) ; // map 0-3000 mV to 1-5 Hz 
-        LOG_INF("Mapped frequency (Hz): %f", freq);
+        LOG_INF("Mapped frequency (Hz): %f", (double)freq);
 
         s_obj.adc_on_time_ms = (1000.0f / freq) / 10.0f; // 10% duty cycle
         s_obj.adc_off_time_ms = (1000.0f / freq) - s_obj.adc_on_time_ms;
     
         gpio_pin_set_dt(&iv_pump_led, 1);
-        LOG_INF("Starting LED blink timers: ON time (ms): %f, OFF time (ms): %f", s_obj.adc_on_time_ms, s_obj.adc_off_time_ms);
+        LOG_INF("Starting LED blink timers: ON time (ms): %f, OFF time (ms): %f", (double)s_obj.adc_on_time_ms, (double)s_obj.adc_off_time_ms);
         k_timer_start(&on_timer, K_MSEC(s_obj.adc_on_time_ms), K_NO_WAIT);
         LOG_INF("Starting duration timer for 5 seconds.");
         int64_t current_tick = k_uptime_ticks();
@@ -516,6 +530,7 @@ static void pwm_steady_entry(void *o){
 
 static void pwm_steady_read_run(void *o){
     // set the PWM duty cycle (pulse length)
+    LOG_INF("in pwm stead read run state");
     LOG_INF("Measuring %s (channel %d)... ", adc_vadc.dev->name, adc_vadc.channel_id);
     int ret = adc_read(adc_vadc.dev, &sequence);
 
@@ -540,19 +555,20 @@ static void pwm_steady_read_run(void *o){
 }
 
 static void pwm_steady_on_entry(void *o){
+    LOG_INF("in pwm steady on entry");
 
     s_obj.timer_done = 0;
 
-    LOG_INF("ADC reading (mV): %f", s_obj.adc_read_mv);
+    LOG_INF("ADC reading (mV): %f", (double)s_obj.adc_read_mv);
     if(s_obj.adc_read_mv >= 0 ) {
         float period = (float)s_obj.adc_read_mv / 3000.0f ;
-        LOG_INF("Mapped period: %f", period);
+        LOG_INF("Mapped period: %f", (double)period);
 
         int err;
         // period = 1.0f/100.0f;
         err = pwm_set_pulse_dt(&pwm1, pwm1.period*period);
         LOG_INF("full period = %d", pwm1.period);
-        LOG_INF("period of pwm = %f\n", pwm1.period*period);
+        LOG_INF("period of pwm = %f\n", (double)(pwm1.period*period));
 
         if (err) {
             LOG_ERR("Could not set pwm1 driver.");
@@ -572,6 +588,7 @@ static void pwm_steady_on_entry(void *o){
 }
 
 static void pwm_steady_on_run(void *o){
+    LOG_INF("in pwm steady on run state");
     if(s_obj.timer_done == 1){
         s_obj.timer_done = 0;
         smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);  
@@ -580,9 +597,52 @@ static void pwm_steady_on_run(void *o){
 }
 
 static void pwm_steady_on_exit(void *o) {
+    LOG_INF("in pwm steady on exit state");
     configure_buttons();
-    // gpio_pin_set_dt(&error_led, 0);
-    int err = pwm_set_pulse_dt(&pwm1, 0);
+    pwm_set_pulse_dt(&pwm1, 0);
+}
+
+static void pwm_sin_read_entry(void *o) {
+    LOG_INF("in pwm sin read entry state");
+    s_obj.error = 0;
+    s_obj.samp_index = 0;
+    s_obj.pwm_pulse_width = 0;
+    LOG_INF("Measuring %s (channel %d)... ", adc_vadc_diff.dev->name, adc_vadc_diff.channel_id);
+    (void)adc_sequence_init_dt(&adc_vadc_diff, &sequence_diff);
+
+    gpio_pin_interrupt_configure_dt(&freq_up_button, GPIO_INT_DISABLE);
+    gpio_pin_interrupt_configure_dt(&freq_down_button, GPIO_INT_DISABLE);
+    gpio_pin_interrupt_configure_dt(&sleep_button, GPIO_INT_DISABLE);
+    gpio_pin_interrupt_configure_dt(&reset_button, GPIO_INT_DISABLE);
+}
+
+static void pwm_sin_read_run(void *o) {
+    LOG_INF("in pwm sin read run state");
+    int ret = adc_read_async(adc_vadc_diff.dev, &sequence_diff, NULL);
+    if (ret < 0) {
+        LOG_ERR("Could not read differential ADC (%d)", ret);
+        smf_set_state(SMF_CTX(&s_obj), &machine_states[ERROR]);
+    } else {
+        LOG_DBG("Differential ADC read successful.");
+    }
+    LOG_INF("Raw Differential ADC Buffer first value: %d", diff_adc_buffer[0]);
+
+    uint32_t events = k_event_wait(&async_diff_event, ADC_DIFF_READ_EVENT, true, K_FOREVER);
+    if(events & ADC_DIFF_READ_EVENT){
+        LOG_INF("Asynchronous ADC read complete event received.");
+        
+        if(s_obj.error == 1){
+            smf_set_state(SMF_CTX(&s_obj), &machine_states[ERROR]);
+        } else {
+            smf_set_state(SMF_CTX(&s_obj), &machine_states[IDLE]);
+        }
+    }
+}
+
+static void pwm_sin_read_exit(void *o) {
+    LOG_INF("in pwm sin read exit state");
+    configure_buttons();
+    pwm_set_pulse_dt(&pwm2, 0);
 }
 
 // define states for state machine
@@ -595,6 +655,7 @@ static const struct smf_state machine_states[] = {
     [ERROR] = SMF_CREATE_STATE(error_entry, error_run, error_exit, NULL, NULL),
     [PWM_STEADY] = SMF_CREATE_STATE(pwm_steady_entry, pwm_steady_read_run, NULL, NULL, NULL),
     [PWM_STEADY_LED] = SMF_CREATE_STATE(pwm_steady_on_entry, pwm_steady_on_run, pwm_steady_on_exit, NULL, NULL),
+    [PWM_SIN_READ] = SMF_CREATE_STATE(pwm_sin_read_entry, pwm_sin_read_run, pwm_sin_read_exit, NULL, NULL), 
 };
 
 int main (void){
@@ -603,7 +664,7 @@ int main (void){
 
     while(1) {
         /* State machine terminates if a non-zero value is returned */
-        int events = k_event_wait(&button_events, SLEEP_BUTTON_EVENT | FREQ_DOWN_BUTTON_EVENT | FREQ_DOWN_BUTTON_EVENT | RESET_BUTTON_EVENT, true, K_MSEC(1000));
+        // int events = k_event_wait(&button_events, SLEEP_BUTTON_EVENT | FREQ_DOWN_BUTTON_EVENT | FREQ_DOWN_BUTTON_EVENT | RESET_BUTTON_EVENT, true, K_MSEC(1000));
         ret = smf_run_state(SMF_CTX(&s_obj));
 
         if (ret) {
@@ -655,6 +716,8 @@ void configure_buttons(void) {
     if (s_obj.error < 0) {
         LOG_ERR("Cannot attach callback to sw3.");
     }
+    
+    LOG_INF("finished configuring buttons!!");
 }
 
 void on_timer_interval_expiry_handler(struct k_timer *on_timer){
@@ -686,12 +749,50 @@ void duration_timer_interval_expiry_handler(struct k_timer *duration_timer){
     LOG_INF("5 Second Duration Timer time = %lld s", duration_ns / 1000000000);
 }
 
+void pwm_update_work_handler(struct k_work *work) {
+    int32_t val_mv = diff_adc_buffer[s_obj.samp_index];
+
+    int ret = adc_raw_to_millivolts_dt(&adc_vadc_diff, &val_mv); // remember that the vadc struct containts all the DT parameters
+    
+    if( ret < 0){
+        s_obj.error = 1;
+    }
+
+    s_obj.adc_read_mv = (float)val_mv;  
+
+    // -1000 --> 1000 , 0 -> 20000 
+        // can increase acquition time or take average of a few samples 
+    float period = (val_mv + 1000.0) / 2000.0f;
+    LOG_INF("Mapped period: %f", (double)period);
+    if(period > 1.0f) {
+        period = 1.0f;
+    }
+    if(period < 0.0f){
+        period = 0.0f;
+    }
+
+    int err = pwm_set_pulse_dt(&pwm2, pwm2.period* period);
+
+    if (err) {
+        LOG_ERR("PWM set failed");
+    }
+    
+    k_msleep(1);
+    
+    s_obj.samp_index++;
+    // LOG_INF("index=%d\n", s_obj.samp_index);
+    if (s_obj.samp_index == BUFFER_ARRAY_LEN - 1) {
+        s_obj.samp_index = 0;
+    }
+}
+
 static enum adc_action diff_adc_sequence_callback(const struct device *dev, const struct adc_sequence *sequence, uint16_t sampling_index)
 {
     if(sampling_index == BUFFER_ARRAY_LEN-1){
         k_event_post(&async_diff_event, ADC_DIFF_READ_EVENT);
-        LOG_INF("All samples collected in callback.");
         return ADC_ACTION_FINISH;
     } 
+    k_work_submit(&pwm_update_work);
+
     return ADC_ACTION_CONTINUE;
 }
